@@ -65,7 +65,7 @@ from knowledge_store.access.adapters import site_grant
 from knowledge_store.answering import workbench
 from knowledge_store.access.domain.claims import private_reader, subject
 from knowledge_store.answering import valves
-from knowledge_store.platform_services import load_profile
+from knowledge_store.platform_services import load_profile, model_faults
 from knowledge_store.knowledge_graph import traverse
 from knowledge_store.platform_services import S3Store, put_json, store_from_uri
 from knowledge_store.answering import agent_client
@@ -283,7 +283,7 @@ def answer_job(job: dict) -> None:
             record_usage(cid, out)
     except Exception as e:
         log.exception("chat failed")
-        msg = str(e)[:500] if isinstance(e, Failed) else "The question could not be answered. Try again later."
+        msg = str(e)[:500] if isinstance(e, Failed) else model_faults.reason(e) or "The question could not be answered. Try again later."
         item = {"status": "failed", "mode": mode, "error": msg, "steps": progress.steps}
     state().put_chat(job["id"], job["sub"], item)
 

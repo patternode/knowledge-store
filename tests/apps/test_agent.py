@@ -81,7 +81,7 @@ def test_a_limit_that_cannot_be_checked_refuses(invoke):
 def test_a_failure_is_reported_without_its_detail(invoke, monkeypatch):
     handler, _ = invoke()
     monkeypatch.setattr(app, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("secret detail")))
-    assert handler({"question": "?"}, Ctx("Bearer t")) == {"error": app.FAILED}
+    assert handler({"question": "?"}, Ctx("Bearer t")) == {"error": app.failure()}
 
 
 def test_a_streamed_question_returns_the_stream(invoke, monkeypatch):

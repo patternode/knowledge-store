@@ -84,6 +84,10 @@ At `progressive` the fast answer never delays or fails the full one: a fault in 
 | Output tokens a call (`MAX_OUTPUT_TOKENS`) | 8,000 | the call is cut |
 | Repairs (`GROUNDING_REPAIRS`) | 1 | failed citations are dropped |
 
+The valves cap what a question may spend, and `answering/domain/loop_guard.py` notices when the spending is pointless. A lookup asked for again word for word is refused, since its result is already in the conversation; one that failed may be tried again. Once three lookups in a row have failed, the rest are refused and the agent is told to answer from what it has or to say the sources could not be searched.
+
+When a question does fail, the reader is told which kind of fault it was where the cause is reaching the model: the sign-in, the access, the set-up, a rate limit, a timeout or the network (`platform_services/domain/model_faults.py`). The words are fixed. The exception is logged and never shown, because its text can name resources.
+
 The order is the point. The searches run out first, then the tools, and the model calls last, so a question that keeps searching still ends in an answer or a plain decline. The structured answer is itself a tool call in strands and is exempt from all of these; refusing it is what the first EnterpriseRAG run's "budget spent" errors were.
 
 ### Prompt caching

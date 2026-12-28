@@ -20,6 +20,7 @@ _EXPORTS: dict[str, str] = {
     "llm": "@adapters.llm",
     "load_profile": "slices.config",
     "load_sources": "slices.config",
+    "model_faults": "@domain.model_faults",
     "put_json": "ports",
     "runtime_client": "adapters.llm",
     "strands_model": "adapters.llm",

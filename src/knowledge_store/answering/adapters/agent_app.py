@@ -60,6 +60,8 @@ from knowledge_store.answering.domain import first_answer as first_rules
 from knowledge_store.answering.domain import grounding
 from knowledge_store.access import agent_quota as quotas
 from knowledge_store.answering.domain import valves
+from knowledge_store.answering.domain.loop_guard import LoopGuard
+from knowledge_store.platform_services import model_faults
 from knowledge_store.answering.adapters.bedrock_guardrail import Guardrail
 from knowledge_store.answering.ports import Guard
 from knowledge_store.answering.domain.grounding import GapReport, GroundedAnswer
@@ -174,39 +176,66 @@ def history_messages(history: list[dict] | None) -> list[dict]:
 ANSWER_TOOLS = (GroundedAnswer.__name__, GapReport.__name__)   # strands delivers the structured answer as a tool call
 
 
-def limit_hooks() -> tuple[dict, object, object]:
-    """Counters, and the hooks that refuse tools past the valves and stop past MAX_MODEL_CALLS.
+def _failed(result) -> bool:
+    """Whether a tool came back with a fault: strands marks one it raised, and ours return {"error": ...}."""
+    if not isinstance(result, dict):
+        return False
+    if result.get("status") == "error":
+        return True
+    text = next((c["text"] for c in result.get("content") or [] if isinstance(c, dict) and "text" in c), "")
+    try:
+        said = json.loads(text)
+    except (TypeError, ValueError):   # cut to length, or not ours: it came back with something
+        return False
+    return isinstance(said, dict) and bool(said.get("error"))
+
+
+def limit_hooks() -> tuple[dict, object, object, object]:
+    """Counters, and the hooks that refuse tools past the valves or going in circles (domain/loop_guard.py)
+    and stop past MAX_MODEL_CALLS.
 
     The structured answer arrives through the same hook, as a call of a tool named after its model.
     It is never counted or refused: refusing it is what spent the budget in the first EnterpriseRAG
     run, where the agent answered four times after the tools were refused and was refused each time."""
-    counts = {"tool_calls": 0, "model_calls": 0, "searches": 0, "tools_refused": 0}
+    counts = {"tool_calls": 0, "model_calls": 0, "searches": 0, "tools_refused": 0, "tool_errors": 0}
+    guard, refused = LoopGuard(), set()
 
     def before_tool(event) -> None:
-        name = (getattr(event, "tool_use", None) or {}).get("name", "")
+        use = getattr(event, "tool_use", None) or {}
+        name = use.get("name", "")
         if name in ANSWER_TOOLS:
             return
         counts["tool_calls"] += 1
         if name in valves.SEARCH_TOOLS:
             counts["searches"] += 1
-        refusal = valves.tools_allowed(counts, name)
+        refusal = valves.tools_allowed(counts, name) or guard.before(name, use.get("input"))
         if refusal:
             counts["tools_refused"] += 1
+            refused.add(use.get("toolUseId"))
             event.cancel_tool = refusal
+
+    def after_tool(event) -> None:
+        use = getattr(event, "tool_use", None) or {}
+        if use.get("name", "") in ANSWER_TOOLS or use.get("toolUseId") in refused:
+            return   # strands reports a refused call as one that failed
+        failed = _failed(getattr(event, "result", None))
+        counts["tool_errors"] += failed
+        guard.after(use.get("name", ""), use.get("input"), failed)
 
     def before_model(event) -> None:
         counts["model_calls"] += 1
         if counts["model_calls"] > valves.MAX_MODEL_CALLS:
             event.cancel = "The model call budget for this question is spent."
 
-    return counts, before_tool, before_model
+    return counts, before_tool, after_tool, before_model
 
 
 def add_limits(agent, recorder: "workbench.Recorder | None" = None) -> dict:
     """The limits, and with a recorder, the hooks that report each model and tool call as a step."""
     from strands.hooks import AfterModelCallEvent, AfterToolCallEvent, BeforeModelCallEvent, BeforeToolCallEvent
-    counts, before_tool, before_model = limit_hooks()
+    counts, before_tool, after_tool, before_model = limit_hooks()
     agent.add_hook(before_tool, BeforeToolCallEvent)
+    agent.add_hook(after_tool, AfterToolCallEvent)
     agent.add_hook(before_model, BeforeModelCallEvent)
     if recorder is not None:
         def model_step(event) -> None:
@@ -231,12 +260,18 @@ def add_limits(agent, recorder: "workbench.Recorder | None" = None) -> dict:
 
 FAILED = "The question could not be answered. Try again later."
 BUDGET_SPENT = "The model call budget for this question was spent before an answer."
+TOO_LONG = "The answer was too long for the model to finish. Ask for less at a time."
 
 
-def _failure(counts: dict) -> str:
+def failure(exc: BaseException | None = None, counts: dict | None = None) -> str:
     """What a caller is told when a question fails. The exception itself is logged, never returned:
-    its text can name ARNs, buckets and endpoints, and the portal stores and shows what comes back."""
-    return BUDGET_SPENT if counts.get("model_calls", 0) > valves.MAX_MODEL_CALLS else FAILED
+    its text can name ARNs, buckets and endpoints, and the portal stores and shows what comes back.
+    A fault in reaching the model is named by its kind, since only some of them pass by waiting."""
+    if (counts or {}).get("model_calls", 0) > valves.MAX_MODEL_CALLS:
+        return BUDGET_SPENT
+    if type(exc).__name__ == "MaxTokensReachedException":
+        return TOO_LONG
+    return model_faults.reason(exc) or FAILED
 
 
 def _accumulated(agent) -> dict | None:
@@ -387,10 +422,11 @@ def _fast_answer(fast: "first_answer.FastAnswer", rec: "workbench.Recorder", sta
             rec.model_call()
         found = fast.make(hits)
         rec.price_model(found.usage, _fast_model_id(), "bedrock")
-    except Exception:
+    except Exception as e:
         log.exception("the fast answer failed")
-        rec.step("error", "The question stopped before an answer", FAILED)
-        return {**grounding.render([], {}, []), **base, "error": FAILED, "grounding": {}, "usage": found.usage,
+        why = failure(e)
+        rec.step("error", "The question stopped before an answer", why)
+        return {**grounding.render([], {}, []), **base, "error": why, "grounding": {}, "usage": found.usage,
                 "ms": round(1000 * (time.monotonic() - started)), "steps": rec.steps, "ontology_hits": rec.hits(),
                 "cost": _cost(rec, found.usage)}
     out = grounding.render(found.kept, found.passages, found.gaps)
@@ -503,13 +539,14 @@ def _full_answer(question: str, collection: str, history: list[dict] | None, too
             report["failures"] += failures2
             if not failures2:
                 break
-    except Exception:  # a limit, a model error or an unparseable answer: say so, claim nothing
+    except Exception as e:  # a limit, a model error or an unparseable answer: say so, claim nothing
         log.exception("agent failed")
+        why = failure(e, counts)
         rec.backfill(getattr(agent, "messages", []) or [])
-        rec.step("error", "The agent stopped before answering", _failure(counts))
+        rec.step("error", "The agent stopped before answering", why)
         out = grounding.render([], {}, [])
         spent = _accumulated(agent)
-        return {**out, "error": _failure(counts), "grounding": report,
+        return {**out, "error": why, "grounding": report,
                 "limits": counts, "usage": spent, "ms": round(1000 * (time.monotonic() - started)),
                 "steps": rec.steps, "ontology_hits": rec.hits(), "cost": _cost(rec, spent)}
     if not result.answerable:
@@ -565,12 +602,13 @@ def analyse(question: str, collection: str, tools, *, about: dict | None = None,
     try:
         result = agent(workbench.analyst_prompt(question, about)).structured_output
         rec.backfill(getattr(agent, "messages", []) or [])
-    except Exception:
+    except Exception as e:
         log.exception("analyst failed")
+        why = failure(e, counts)
         rec.backfill(getattr(agent, "messages", []) or [])
-        rec.step("error", "The analyst stopped before reporting", _failure(counts))
+        rec.step("error", "The analyst stopped before reporting", why)
         spent = _accumulated(agent)
-        return {"error": _failure(counts), "steps": rec.steps, "limits": counts,
+        return {"error": why, "steps": rec.steps, "limits": counts,
                 "usage": spent, "cost": _cost(rec, spent)}
     report = workbench.clean_report(result.model_dump() if hasattr(result, "model_dump") else dict(result))
     o = report["ontology"]
@@ -600,9 +638,9 @@ def streamed(work):
     def go():
         try:
             q.put({"result": work(lambda s: q.put({"step": s}))})
-        except Exception:  # report to the caller rather than end the stream silently; the detail is logged
+        except Exception as e:  # report to the caller rather than end the stream silently; the detail is logged
             log.exception("question failed")
-            q.put({"result": {"error": FAILED}})
+            q.put({"result": {"error": failure(e)}})
         q.put(done)
 
     threading.Thread(target=go, daemon=True).start()

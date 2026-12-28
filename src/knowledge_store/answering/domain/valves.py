@@ -88,6 +88,7 @@ SEARCH_BUDGET_SPENT = (
     "passages you have read, or set answerable to false and say in gaps what is missing. You may "
     "still read passages you have found."
 )
+MAX_TOOL_ERRORS = 3   # lookups in a row that may fail before the rest are refused (loop_guard.py)
 SEARCH_TOOLS = ("search_passages", "search_entities")
 
 
