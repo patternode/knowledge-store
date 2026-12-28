@@ -170,3 +170,16 @@ def test_an_interrupted_change_of_scope_is_finished_by_the_next_sweep(root, monk
     assert lk.exists(layout.RESCOPE)
     sweep.run(root, Unused, "fake")
     assert set(map(frozenset, _served_scopes(lk).values())) == {frozenset({"private"})}
+
+
+def test_a_sweep_records_what_it_did_to_each_document(root):
+    from knowledge_store.platform_services.slices.run_records import read_rows, run_ids
+    put_json(root, collections.CONFIG, [{"id": "m"}])
+    lk = collection(root, "m")
+    first = sweep.run(root, FakeClient, "fake")["m"][0]["run_id"]
+    for job, done in (("ingest", "stored"), ("refine", "refined"), ("extract", "extracted")):
+        rows = read_rows(lk, job, first)
+        assert len(rows) == len(DOCS) and {r["status"] for r in rows} == {done}
+    n = len(run_ids(lk, "ingest"))
+    sweep.run(root, FakeClient, "fake")
+    assert len(run_ids(lk, "ingest")) == n   # a quiet sweep writes no record

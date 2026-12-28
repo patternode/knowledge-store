@@ -40,6 +40,7 @@ from pathlib import Path
 from knowledge_store.platform_services.slices import collections
 from knowledge_store.platform_services.domain import layout
 from knowledge_store.platform_services.slices.config import load_profile, load_sources
+from knowledge_store.platform_services.slices.run_records import RunRecorder
 from knowledge_store.ontology.slices import candidates
 from knowledge_store.ontology.slices import discover
 from knowledge_store.ontology.slices import provided
@@ -144,9 +145,19 @@ def settle_scopes(lake: Store, stats: dict) -> None:
 
 
 def sweep_once(lake: Store, client_factory, model_id: str, cfg: dict) -> dict:
-    stats: dict = {"ingest": {}, "refined": 0, "extracted": 0}
+    """One round. What it did to each item is recorded even when the round fails (run_records.py)."""
+    record = RunRecorder(lake)
+    try:
+        return _sweep(lake, client_factory, model_id, cfg, record)
+    finally:
+        record.flush()
+
+
+def _sweep(lake: Store, client_factory, model_id: str, cfg: dict, record: RunRecorder) -> dict:
+    stats: dict = {"run_id": record.run_id, "ingest": {}, "refined": 0, "extracted": 0}
     for source in load_sources(lake):
-        s, _ = ingest_source(lake, source)
+        s, items = ingest_source(lake, source)
+        record.add("ingest", items)
         stats["ingest"][source.name] = s.as_dict()
     # A provided ontology, including its mapping, is published before refine. Otherwise a CSV
     # the mapping names is parsed as prose on the sweep that first sees it, and the table is
@@ -155,6 +166,7 @@ def sweep_once(lake: Store, client_factory, model_id: str, cfg: dict) -> dict:
     if provided_now:
         stats["ontology"] = provided_now
     refined = refine_all(lake, mapped=mapped_doc_ids(lake))
+    record.add("refine", refined)
     stats["refined"] = sum(1 for r in refined if r["status"] == "refined")
     settle_scopes(lake, stats)
     profile = load_profile(lake)
@@ -180,6 +192,7 @@ def sweep_once(lake: Store, client_factory, model_id: str, cfg: dict) -> dict:
     rows = extract_all(lake, client_factory(), model_id, profile, workers=cfg["extraction_workers"])
     stats["extracted"] = sum(1 for r in rows if r["status"] == "extracted")
     stats["rejected"] = sum(1 for r in rows if r["status"] == "rejected")
+    record.add("extract", rows, version=versions.active_version(lake))
     stats["bind"] = bind(lake)
     if rows or stats["bind"].get("written") or not lake.exists(layout.index_key(versions.active_version(lake), "summary")):
         candidates.build_register(lake, versions.active_version(lake))
