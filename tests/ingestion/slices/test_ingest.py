@@ -7,8 +7,8 @@ import json
 import pytest
 
 from knowledge_store.ingestion.ports import SourceItem
-from knowledge_store.ingestion.slices.ingest import IngestStats, bronze_objects, ingest
-from knowledge_store.platform_services import SourceConfig, layout
+from knowledge_store.ingestion.slices.ingest import IngestStats, bronze_objects, ingest, rescope_source
+from knowledge_store.platform_services import SourceConfig, layout, put_json
 from knowledge_store.platform_services.adapters.store import LocalStore
 
 SOURCE = SourceConfig("docs", "fake", {}, scope="private")
@@ -106,3 +106,60 @@ def test_bronze_objects_keeps_the_first_source_for_a_duplicate(lake):
 
 def test_stats_start_at_zero():
     assert IngestStats().as_dict() == {"listed": 0, "skipped": 0, "stored": 0, "duplicate": 0, "failed": 0}
+
+
+# --- a source whose scope changes -------------------------------------------------------------------
+
+PUBLIC = SourceConfig("docs", "fake", {}, scope="public")
+
+
+def _scope(lake, source, body):
+    return json.loads(lake.get(layout.bronze_meta_key(source, layout.sha256(body))))["scope"]
+
+
+def test_a_new_scope_reaches_every_object_the_source_delivered(lake):
+    ingest(lake, PUBLIC, FakeSource({"a.txt": ("v1", b"kept"), "b.txt": ("v1", b"later removed")}))
+    assert not lake.exists(layout.RESCOPE)   # nothing before it to bring into step
+    source = FakeSource({"a.txt": ("v1", b"kept")})
+    ingest(lake, SOURCE, source)
+    assert source.fetched == []
+    assert _scope(lake, "docs", b"kept") == _scope(lake, "docs", b"later removed") == "private"
+    assert lake.exists(layout.RESCOPE)
+
+
+def test_an_unchanged_scope_reads_no_object(lake, monkeypatch):
+    ingest(lake, SOURCE, FakeSource({"a.txt": ("v1", b"hello")}))
+    assert rescope_source(lake, SOURCE) == 0 and not lake.exists(layout.RESCOPE)
+
+
+def test_a_lake_older_than_the_marker_is_brought_into_step_once(lake):
+    ingest(lake, SOURCE, FakeSource({"a.txt": ("v1", b"hello")}))
+    lake.delete(layout.source_scope_key("docs"))
+    assert rescope_source(lake, SOURCE) == 0 and lake.exists(layout.RESCOPE)
+
+
+def test_an_interrupted_change_is_done_again(lake, monkeypatch):
+    ingest(lake, PUBLIC, FakeSource({"a.txt": ("v1", b"one"), "b.txt": ("v1", b"two")}))
+    real, n = type(lake).put, [0]
+
+    def stops(self, key, body, content_type="application/octet-stream"):
+        n[0] += key.endswith("/meta.json")
+        if n[0] > 1:
+            raise OSError("stopped")
+        return real(self, key, body, content_type)
+    with monkeypatch.context() as m:
+        m.setattr(type(lake), "put", stops)
+        with pytest.raises(OSError):
+            rescope_source(lake, SOURCE)
+    assert lake.exists(layout.RESCOPE)
+    assert rescope_source(lake, SOURCE) == 1
+    assert _scope(lake, "docs", b"one") == _scope(lake, "docs", b"two") == "private"
+
+
+def test_content_two_sources_deliver_is_private_if_either_is(lake):
+    ingest(lake, SourceConfig("a", "fake", {}, scope="public"), FakeSource({"x.txt": ("1", b"same")}))
+    digest = layout.sha256(b"same")
+    put_json(lake, layout.doc_key(digest), {"doc_id": digest, "scope": "public"})
+    ingest(lake, SourceConfig("b", "fake", {}, scope="private"), FakeSource({"y.txt": ("1", b"same")}))
+    meta = bronze_objects(lake)[digest]
+    assert meta["source"] == "a" and meta["scope"] == "private" and lake.exists(layout.RESCOPE)

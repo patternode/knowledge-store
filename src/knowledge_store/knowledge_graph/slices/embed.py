@@ -29,6 +29,20 @@ def read_vectors(lake) -> tuple[dict, list[dict]]:
     return (rows[0], rows[1:]) if rows else ({}, [])
 
 
+def rescope_vectors(lake) -> int:
+    """Give each embedded passage its document's scope as silver has it now, keeping its vector."""
+    header, rows = read_vectors(lake)
+    scopes = {d: load_doc(lake, d).get("scope", "public") if lake.exists(layout.doc_key(d)) else "private"
+              for d in {r["doc"] for r in rows}}
+    changed = [r for r in rows if r.get("scope", "public") != scopes[r["doc"]]]
+    for r in changed:
+        r["scope"] = scopes[r["doc"]]
+    if changed:
+        lake.put(layout.SILVER_VECTORS, ("\n".join(json.dumps(x) for x in [header, *rows]) + "\n").encode(),
+                 "application/x-ndjson")
+    return len(changed)
+
+
 def embed_passages(lake, embedder, *, workers: int = 4) -> dict:
     header, old = read_vectors(lake)
     same = header.get("model") == embedder.model and header.get("dim") == embedder.dimensions

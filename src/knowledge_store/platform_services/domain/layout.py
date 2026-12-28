@@ -5,6 +5,8 @@
     bronze/<source>/<hh>/<sha256>/content<ext>  immutable copy of each distinct object, keyed by content
     bronze/<source>/<hh>/<sha256>/meta.json     where it came from (adapter, source uri, etag, fetched_at)
     bronze/_seen/<source>/<key-hash>.json   adapter bookkeeping: source key + etag -> bronze id
+    bronze/_seen/<source>/_scope.json       the scope the source's bronze objects carry
+    bronze/_rescope.json                    there while a change of scope has not reached every layer
     silver/documents/<doc_id>.json          parsed document: text, title, metadata, parser version
     silver/passages/<doc_id>.jsonl          deterministic chunks, the unit of citation
     silver/skipped/<doc_id>.json            why a bronze object has no silver document (format, empty)
@@ -39,6 +41,7 @@ import hashlib
 LANDING = "landing"
 BRONZE = "bronze"
 SEEN = "bronze/_seen"
+RESCOPE = "bronze/_rescope.json"   # written before a scope changes in bronze, deleted once the projection has it
 SILVER_DOCS = "silver/documents"
 SILVER_PASSAGES = "silver/passages"
 SILVER_SKIPPED = "silver/skipped"
@@ -86,6 +89,14 @@ def bronze_meta_key(source: str, digest: str) -> str:
 
 def seen_key(source: str, source_key: str) -> str:
     return f"{SEEN}/{source}/{sha256(source_key.encode())[:32]}.json"
+
+
+def source_scope_key(source: str) -> str:
+    return f"{SEEN}/{source}/_scope.json"
+
+
+def manifest_key(job: str, run_id: str) -> str:
+    return f"{MANIFESTS}/{job}/{run_id}.jsonl"
 
 
 def doc_key(doc_id: str) -> str:

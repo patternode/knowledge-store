@@ -4,6 +4,9 @@ For each item an adapter lists: if its (key, version) was stored before, skip it
 reading it. Otherwise fetch the bytes, content-address them (sha256), and write the bronze
 object and its meta.json unless that content is already there. The same file uploaded under
 two names is one bronze object with two _seen records.
+
+A source's scope is a rule about its content now, not when it was first read: when the configured scope
+changes, every object the source ever delivered takes it (rescope_source), listed today or not.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ def ingest(lake: Store, source: SourceConfig, adapter: SourceAdapter, *,
     """Every item the source's adapter lists, into bronze. The adapter is built by the caller
     (ingestion.adapters.registry.ingest_source builds it from the source's type)."""
     stats, rows = IngestStats(), []
+    rescope_source(lake, source)
     for item in adapter.items():
         if limit is not None and stats.stored + stats.duplicate >= limit:
             break
@@ -69,6 +73,8 @@ def ingest(lake: Store, source: SourceConfig, adapter: SourceAdapter, *,
                 put_json(lake, meta_key, meta)
         else:
             ext = item.extension()
+            if lake.exists(layout.doc_key(digest)):   # another source delivered these bytes; the scopes may differ
+                put_json(lake, layout.RESCOPE, {"source": source.name, "scope": source.scope})
             lake.put(layout.bronze_content_key(source.name, digest, ext), data,
                      item.content_type or "application/octet-stream")
             put_json(lake, meta_key, {
@@ -85,13 +91,36 @@ def ingest(lake: Store, source: SourceConfig, adapter: SourceAdapter, *,
     return stats, rows
 
 
+def rescope_source(lake: Store, source: SourceConfig) -> int:
+    """Give the source's bronze objects its configured scope, and return how many changed. The marker
+    of the scope they carry is written last, so an interrupted change is done again; layout.RESCOPE is
+    written first, so the layers after bronze follow even if this run stops here."""
+    marker = layout.source_scope_key(source.name)
+    held = json.loads(lake.get(marker)).get("scope") if lake.exists(marker) else None
+    if held == source.scope:
+        return 0
+    metas = {k: json.loads(lake.get(k)) for k in lake.list(f"{layout.BRONZE}/{source.name}/") if k.endswith("/meta.json")}
+    if metas:   # with no marker, the later layers may be behind too: this lake is older than the marker
+        put_json(lake, layout.RESCOPE, {"source": source.name, "scope": source.scope})
+    changed = {k: m for k, m in metas.items() if m.get("scope", "public") != source.scope}
+    for key, meta in changed.items():
+        put_json(lake, key, {**meta, "scope": source.scope})
+    put_json(lake, marker, {"scope": source.scope})
+    if changed:
+        log.info("%s: %d documents are now %s", source.name, len(changed), source.scope)
+    return len(changed)
+
+
 def bronze_objects(lake: Store) -> dict[str, dict]:
-    """doc_id -> meta for every bronze object (the first source wins for a duplicate)."""
+    """doc_id -> meta for every bronze object. For a duplicate the first source wins, except in scope:
+    content that any source holds as private is private."""
     out: dict[str, dict] = {}
     for key in lake.list(layout.BRONZE + "/"):
         if key.startswith(layout.SEEN + "/") or not key.endswith("/meta.json"):
             continue
         meta = json.loads(lake.get(key))
         meta["content_key"] = key.rsplit("/", 1)[0] + "/content" + meta["ext"]
-        out.setdefault(meta["doc_id"], meta)
+        held = out.setdefault(meta["doc_id"], meta)
+        if meta.get("scope") == "private":
+            held["scope"] = "private"
     return out

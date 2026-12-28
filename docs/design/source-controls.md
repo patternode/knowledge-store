@@ -53,6 +53,8 @@ The enforcement is one boolean, `caller_private`, written into every tool call b
 interceptor from the verified token, and one function, `visible(item, private)`, applied at each
 hop. Where the document's record is missing, the projection treats the document as private.
 
+A source's scope applies to everything the source ever delivered, not only to what arrives after it is set. When it changes, the next sweep gives the new scope to the source's bronze objects, including files the source no longer lists, then to the silver documents, the gold graphs, the bound tables and the saved vectors, and rebuilds and reloads the projection. No document is parsed or extracted again. This runs before extraction, so making a source private does not wait for a model, and an interrupted change is finished by the next sweep. Content that two sources deliver is private if either source is. Until that sweep ends, and for the Knowledge Base until its ingestion job does, the old scope still answers.
+
 That is sound as far as it goes, and it goes exactly one step: a document is public or private
 because its source is. Three things a source can say about a document are not captured:
 
