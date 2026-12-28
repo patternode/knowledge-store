@@ -189,6 +189,10 @@ a.cite:hover { text-decoration: underline; }
 .failed p { margin: 0 0 12px; color: var(--danger); }
 .failed p:last-child { margin: 0; }
 
+.first-answer:not(:empty) { margin-top: 14px; border-left: 4px solid var(--calm-border); padding: 2px 0 2px 20px; }
+.first-answer .label { margin: 0 0 6px; }
+.first-was { margin-top: 14px; color: var(--muted); }
+.first-was summary { cursor: pointer; font-size: 0.9rem; }
 .progress { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 .spinner {
   width: 18px; height: 18px; flex: none; border-radius: 50%;
@@ -304,6 +308,7 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 2px; pad
 .t-structured { --step: #2fa59a; }
 .t-read { --step: var(--q-read); }
 .t-ontology { --step: var(--q-ontology); }
+.t-first { --step: var(--q-vector); }
 .t-check, .t-repair { --step: var(--calm-border); }
 .t-guardrail { --step: var(--refuse-border); }
 .t-other { --step: var(--q-other); }

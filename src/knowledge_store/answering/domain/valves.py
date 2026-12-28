@@ -19,6 +19,11 @@ against the cell or the figure.
                                 for the structured answer, and one repair still fits
     MAX_OUTPUT_TOKENS     8000  per model call
     GROUNDING_REPAIRS     1     times the agent is shown its failed citations and asked again
+    ANSWER_PACE    thorough     where a deployment sits between speed and accuracy: fast, progressive
+                                or thorough (domain/first_answer.py)
+    FAST_PASSAGES         8     passages the fast answer's one search returns
+    FAST_CHARS            24000 characters of them its model reads
+    FAST_MODEL_ID               the model it runs on; empty, the agent's own
 
 The order matters: the searches run out first, then the tools, and the model calls last, so that a
 question that keeps searching still ends in an answer or a plain "not in the sources" rather than in
@@ -57,6 +62,21 @@ MAX_MODEL_CALLS = limit("MAX_MODEL_CALLS", 14)
 RESERVED_MODEL_CALLS = limit("RESERVED_MODEL_CALLS", 4)
 MAX_OUTPUT_TOKENS = limit("MAX_OUTPUT_TOKENS", 8000)
 GROUNDING_REPAIRS = limit("GROUNDING_REPAIRS", 1)
+FAST_PASSAGES = limit("FAST_PASSAGES", 8)
+FAST_CHARS = limit("FAST_CHARS", 24000)
+FAST, PROGRESSIVE, THOROUGH = "fast", "progressive", "thorough"
+PACES = (FAST, PROGRESSIVE, THOROUGH)
+
+
+def pace() -> str:
+    """The deployment's pace. An unknown value is thorough: a typing slip must not lower accuracy."""
+    chosen = settings.text("ANSWER_PACE", THOROUGH).strip().lower()
+    return chosen if chosen in PACES else THOROUGH
+
+
+def fast_model() -> str:
+    return settings.text("FAST_MODEL_ID").strip()
+
 
 TOOL_BUDGET_SPENT = (
     "Tool budget for this question is spent. Answer now from the passages you have read, "

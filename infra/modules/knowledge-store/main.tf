@@ -258,6 +258,7 @@ module "agent" {
     reserved_model_calls = var.valves.reserved_model_calls
     max_output_tokens    = var.valves.max_output_tokens
     grounding_repairs    = var.valves.grounding_repairs
+    answer_pace          = var.valves.answer_pace
   }
   log_retention_days   = local.logs
   permissions_boundary = local.boundary

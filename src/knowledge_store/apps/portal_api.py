@@ -222,7 +222,8 @@ PROGRESS_EVERY_S = 1.0
 
 class Progress:
     """Keeps a running question's steps in the chat state as they arrive, at most once every
-    PROGRESS_EVERY_S, so polling shows them without a write per step."""
+    PROGRESS_EVERY_S, so polling shows them without a write per step. The first answer is written at
+    once: it is what the person is waiting to read."""
 
     def __init__(self, job: dict, every: float = PROGRESS_EVERY_S):
         self.job, self.every, self.steps, self.last = job, every, [], 0.0
@@ -230,7 +231,7 @@ class Progress:
     def __call__(self, step: dict) -> None:
         self.steps.append(step)
         now = time.monotonic()
-        if now - self.last >= self.every:
+        if step.get("kind") == "first" or now - self.last >= self.every:
             self.last = now
             try:
                 state().put_chat(self.job["id"], self.job["sub"],

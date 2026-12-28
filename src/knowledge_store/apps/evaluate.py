@@ -73,6 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default=os.environ.get("AGENT_MODEL_ID"))
     ap.add_argument("--out", default="build/eval")
     ap.add_argument("--only")
+    ap.add_argument("--pace", choices=["fast", "thorough"],
+                    help="in process, answer at this pace: one search and one model call, or the agent "
+                         "(default: the ANSWER_PACE setting)")
     ap.add_argument("--tools", default="all", choices=["all", "passages", "walk"],
                     help="in process: every tool (the graph, the tables, the passages), or passage search alone")
     ap.add_argument("--verifier", default="lexical", choices=["lexical", "hhem", "guardrail", "none"])
@@ -114,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         if not a.model:
             print("give --model (or set AGENT_MODEL_ID)")
             return 2
-        ask = InProcessAnswerer(a.lake, ev.collection, a.model, toolset=a.tools)
+        ask = InProcessAnswerer(a.lake, ev.collection, a.model, toolset=a.tools, pace=a.pace)
     store = store_for(a.out)
     runner = grader = None
     if a.runner == "deepeval":

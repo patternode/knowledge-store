@@ -34,6 +34,7 @@ from knowledge_store.platform_services import layout
 import datetime as dt
 import json
 import logging
+import threading
 import time
 import uuid
 from typing import Callable
@@ -93,6 +94,7 @@ class Recorder:
 
     def __init__(self, emit: Callable[[dict], None] | None = None):
         self.emit = emit
+        self._lock = threading.Lock()
         self.started = time.monotonic()
         self.steps: list[dict] = []
         self.terms: dict[str, dict[str, set[str]]] = {k: {lv: set() for lv in LEVELS} for k in KINDS}
@@ -104,11 +106,13 @@ class Recorder:
     # -- steps --------------------------------------------------------------------------------
 
     def step(self, kind: str, title: str, detail: str | None = None, **extra) -> dict:
-        s = {"n": len(self.steps) + 1, "kind": kind, "title": title, "ms": round(1000 * (time.monotonic() - self.started))}
+        s = {"kind": kind, "title": title}
         if detail:
             s["detail"] = detail
         s.update({k: v for k, v in extra.items() if v not in (None, [], {})})
-        self.steps.append(s)
+        with self._lock:  # the first answer records its step from its own thread
+            s = {"n": len(self.steps) + 1, "ms": round(1000 * (time.monotonic() - self.started)), **s}
+            self.steps.append(s)
         if self.emit:
             try:
                 self.emit(s)
@@ -332,6 +336,8 @@ def query_cost(steps, *, model_id: str | None, usage: dict | None = None, provid
            "calls": calls, "note": note}
     if any(s.get("kind") == "guardrail" for s in steps or []):
         out["omitted"] = "The guardrail check is not in this price."
+    if any(s.get("kind") == "first" for s in steps or []):   # its model can differ, so it is priced on its step
+        out["omitted"] = " ".join(filter(None, [out.get("omitted"), "The first answer is priced on its own step."]))
     return out
 
 

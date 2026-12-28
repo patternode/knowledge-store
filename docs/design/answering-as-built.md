@@ -57,6 +57,20 @@ How one question runs:
 5. Code checks every citation: the passage exists and is in the caller's scope, the quote is in it, a cell or figure recomputes to the value cited. Failed citations go back once for repair. What still fails is dropped, and a claim without a surviving citation is dropped with it. The optional Bedrock Guardrail then checks each remaining claim against its source.
 6. The answer shown is built from the surviving claims, with numbered sources. With none, the answer says the sources cannot answer the question and lists the gaps.
 
+### Pace: speed against accuracy
+
+The store began from the premise that accuracy comes first. Use showed that in some settings an answer in time matters as much, so a deployment now picks its place between the two with `ANSWER_PACE` (`valves.answer_pace`).
+
+| Pace | What runs | Suits |
+|---|---|---|
+| `fast` | one passage search as the caller, then one model call that answers in at most five claims | a person mid-task who needs a direct answer now and can open the source |
+| `progressive` | the fast answer, shown and labelled, while the agent works; the agent's answer takes its place | a person who starts acting on the first answer and wants the full one behind it |
+| `thorough` (the default) | the agent alone, as above | questions across documents, over the graph or the tables, and any use where a missed condition is costly |
+
+The fast answer (`answering/domain/first_answer.py`) is less accurate because it looks at less: it does not plan, walk the graph, read the tables or look again. It is not looser about what it says. Its claims go through step 5's checks, the quote check and the guardrail, without the repair round, because the quote check needs no model. When no claim survives, `fast` says it cannot answer and `progressive` shows nothing until the agent is done.
+
+At `progressive` the fast answer never delays or fails the full one: a fault in it is logged, and it is dropped if the full answer is ready first. It runs only when someone is watching the steps, and its call is priced on its own step. `evaluate --pace fast` and `--pace thorough` measure the two ends on the same question set, which is how a deployment should choose. [ADR-014](../architecture/decisions/ADR-014-a-deployment-chooses-its-pace-between-speed-and-accuracy.md) records the decision.
+
 ### The valves, in the order they run out
 
 `answering/domain/valves.py` holds every limit; each is a setting and a Terraform variable.
@@ -92,11 +106,12 @@ What the measurements say, on EnterpriseRAG's sample of 120 questions, same mode
 |---|---|---|
 | `agent.passage_toolset` | `passages` | `walk` makes the passages target serve `related_passages` too; needs `facts` and `walk` run for the collections |
 | `agent.runtime` | off | the agent on AgentCore Runtime once its image is built |
+| `ANSWER_PACE` (`valves.answer_pace`) | `thorough` | the pace, above; `FAST_PASSAGES` (8), `FAST_CHARS` (24,000) and `FAST_MODEL_ID` tune the fast answer outside Terraform |
 | `PROMPT_CACHE` | on | prompt caching on the agent's model |
 | `LLM_PROVIDER` | unset, meaning Bedrock | `anthropic` for the API; local runs and the evaluation use it |
 | the valves | above | per question |
 
-A deployment runs a pinned release, so nothing here reaches a lab until its pin moves. The walk is off until the switch is set; everything else in this note is on.
+A deployment runs a pinned release, so nothing here reaches a lab until its pin moves. The walk is off and the pace is `thorough` until their switches are set; everything else in this note is on.
 
 ## What is not built
 

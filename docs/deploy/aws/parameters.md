@@ -146,4 +146,5 @@ Copy this table, fill in the right-hand column, and keep it with the deployment'
 | `valves.max_model_calls` | `14` | Model calls per question. |
 | `valves.max_output_tokens` | `4000` | Output tokens per model call. |
 | `valves.grounding_repairs` | `1` | Times the agent is shown its failed citations and asked again. |
+| `valves.answer_pace` | `thorough` | Speed against accuracy. `fast` answers from one search and one model call; `progressive` shows that answer first and replaces it with the agent's; `thorough` is the agent alone. |
 | `valves.chat_concurrency` | `20` | The chat API's reserved concurrency: questions answered at once. `-1` for no reservation, `0` switches the chat off. |
