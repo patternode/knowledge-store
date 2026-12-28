@@ -1,7 +1,7 @@
 """The cited EnterpriseRAG documents, when the directory is available.
 
 Set ENTERPRISE_RAG_DOCUMENTS to the documents directory. The lab keeps that set in
-patternode-platform, so a knowledge-store checkout does not carry it and this test skips.
+the deployment repository, so a knowledge-store checkout does not carry it and this test skips.
 """
 
 from __future__ import annotations
