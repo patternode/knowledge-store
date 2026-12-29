@@ -323,7 +323,9 @@ version. Chat is limited by `daily_questions` per user.
 
 - Entity resolution is naive. An entity's IRI is its root type plus its normalised name, so
   "NASA" and "National Aeronautics and Space Administration" are two nodes unless a document
-  gives one as the other's alias.
+  gives one as the other's alias. A collection can loosen this with a naming rule, a list of
+  synonyms and reuse of entities other documents hold
+  ([docs/design/entity-identity.md](docs/design/entity-identity.md)).
 - The portal's projection is held in memory by one function by default. That is right for tens of
   thousands of entities and wrong beyond it. For more, the pipeline can load the same projection
   into a document store and a graph database (`PROJECTION_STORE`, `GRAPH_BACKEND`; see

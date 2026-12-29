@@ -1,6 +1,6 @@
 # Knowledge Store core vocabulary
 
-Namespace `https://w3id.org/knowledge-store/core#`, prefix `ks:`. Version 1.1.0, version IRI `https://w3id.org/knowledge-store/core/1.1.0`.
+Namespace `https://w3id.org/knowledge-store/core#`, prefix `ks:`. Version 1.2.0, version IRI `https://w3id.org/knowledge-store/core/1.2.0`.
 
 The core vocabulary says where a fact came from, never what it is about. Every deployment shares it, and code may name its terms. What a fact is about is said by the collection's own ontology, which is discovered or authored per collection and never redefines these terms.
 
@@ -28,6 +28,7 @@ Source: [`src/knowledge_store/ontology/domain/core.ttl`](../src/knowledge_store/
 |---|---|---|
 | `ks:partOf` | Passage, Document | The document a passage belongs to |
 | `ks:mentionedIn` | any, Passage | An entity is named in this passage |
+| `ks:namedIn` | any, Passage | The entity's name appears in this passage's text. Found by matching names, not stated by a fact |
 | `ks:extractedFrom` | Assertion, Passage | The passage an assertion is stated in (a `prov:wasDerivedFrom`) |
 | `ks:recordedIn` | Assertion, Cell | The cell an assertion is the value of (a `prov:wasDerivedFrom`, sibling of `ks:extractedFrom`) |
 | `ks:extractedBy` | any, ExtractionRun | The run that produced it (a `prov:wasGeneratedBy`) |

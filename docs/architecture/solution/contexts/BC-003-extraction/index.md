@@ -22,6 +22,8 @@ ubiquitous_language:
   - { term: "Snapshot", definition: "A mapped table at one content hash, bound into gold as rows and cells" }
   - { term: "Cell", definition: "One column of one row of one snapshot: the unit a table fact cites" }
   - { term: "Entity IRI", definition: "Derived from content: the class plus the normalised label for extracted entities, the class plus the key columns for rows" }
+  - { term: "Naming rule", definition: "Which names are one entity in a collection: exact, or words, with the equivalences its synonyms list" }
+  - { term: "Mention link", definition: "An entity tied to a passage whose text names it and that no fact of the entity cites; found by matching, not stated" }
 relationships:
   - { with: BC-002, pattern: published-language, role: downstream }
   - { with: BC-004, pattern: customer-supplier, role: upstream }
@@ -56,13 +58,17 @@ Extraction runs, assertions, grounding of facts, SHACL validation, table snapsho
 | Snapshot | A mapped table at one content hash, bound into gold as rows and cells |
 | Cell | One column of one row of one snapshot: the unit a table fact cites |
 | Entity IRI | Derived from content: the class plus the normalised label for extracted entities, the class plus the key columns for rows |
+| Naming rule | Which names are one entity in a collection: exact, or words, with the equivalences its synonyms list |
+| Mention link | An entity tied to a passage whose text names it and that no fact of the entity cites; found by matching, not stated |
 
 ## Where the model lives today
 
-- `extraction/domain/` (rdf: facts with provenance; validate: the grounding and SHACL checks)
-- `extraction/slices/` (extractor: the per-document loop; extract: full and delta extraction over silver; bind_tables: table snapshots into gold with cells)
+- `extraction/domain/` (rdf: facts with provenance; validate: the grounding and SHACL checks; naming: which names are one entity; shortlist and links: which entities a text names)
+- `extraction/slices/` (extractor: the per-document loop; extract: full and delta extraction over silver; bind_tables: table snapshots into gold with cells; regraph: stored graphs moved to the collection's naming rule; link_mentions: entities tied to passages that name them)
 
 One named graph per document per version; two repairs then salvage; pySHACL with rdfs inference under a parser lock. Bind keeps its own copy of the version chain so a tool Lambda can walk it without the ontology parser, a small duplication that marks where the context boundary falls.
+
+The choices a collection has are in [Entity identity](../../../../design/entity-identity.md).
 
 ## Relationships with other contexts
 

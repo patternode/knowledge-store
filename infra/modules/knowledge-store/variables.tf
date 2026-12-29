@@ -46,6 +46,14 @@ variable "collections" {
                      block at the top of a text as metadata. id_field: the front matter key that
                      holds a document's identifier. link_pattern: a regular expression with one
                      group that picks that identifier out of a link's address.
+      extraction     how facts are extracted. names: exact (the default) or words, when plurals,
+                     articles, "&" and bracketed abbreviations name the same entity.
+                     reuse_entities: how many entities of other documents each document may be
+                     offered to reuse (0, the default, is none). link_mentions: also tie entities
+                     to passages that name them without stating a fact. guidance: standard (the
+                     default) or detailed, which tells the model more about rules and lists.
+      synonyms_file  a JSON file of other names for the same thing, relative to where you run
+                     Terraform: {"expansions": {term: [names]}, "equivalences": [{class, term, prefer}]}.
   EOT
   type = map(object({
     profile = optional(object({
@@ -72,6 +80,13 @@ variable "collections" {
       id_field     = optional(string, "id")
       link_pattern = optional(string)
     }), {})
+    extraction = optional(object({
+      names          = optional(string, "exact")
+      reuse_entities = optional(number, 0)
+      link_mentions  = optional(bool, false)
+      guidance       = optional(string, "standard")
+    }), {})
+    synonyms_file = optional(string)
   }))
   default = { default = {} }
   validation {
@@ -89,6 +104,15 @@ variable "collections" {
   validation {
     condition     = alltrue([for k, v in var.collections : contains(["standard", "structure"], v.documents.splitting)])
     error_message = "documents.splitting is standard or structure."
+  }
+  validation {
+    condition = alltrue([for k, v in var.collections : contains(["exact", "words"], v.extraction.names)
+    && contains(["standard", "detailed"], v.extraction.guidance) && v.extraction.reuse_entities >= 0])
+    error_message = "extraction.names is exact or words, extraction.guidance is standard or detailed, and extraction.reuse_entities is 0 or more."
+  }
+  validation {
+    condition     = alltrue([for k, v in var.collections : v.synonyms_file == null || can(jsondecode(file(coalesce(v.synonyms_file, "."))))])
+    error_message = "a synonyms_file must be a JSON file."
   }
 }
 

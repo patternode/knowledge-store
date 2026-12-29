@@ -57,7 +57,8 @@ from knowledge_store.knowledge_graph.adapters.loading import load_documents, loa
 from knowledge_store.knowledge_graph.slices.embed import rescope_vectors
 from knowledge_store.knowledge_graph.slices.project import project
 from knowledge_store.knowledge_graph.slices.serving_status import served_summary
-from knowledge_store.extraction.slices import remap_citations
+from knowledge_store.extraction.slices import link_mentions, remap_citations
+from knowledge_store.extraction.slices.options import options_of
 from knowledge_store.ingestion.slices import snapshot
 from knowledge_store.ingestion.slices.refine import refine_all, silver_doc_ids
 
@@ -193,7 +194,25 @@ def _load(lake: Store, stats: dict) -> None:
             stats[f"{name}_error"] = repr(e)[:300]
 
 
-def settle(lake: Store, stats: dict) -> None:
+def _rebuild(lake: Store, version: str, stats: dict, record: RunRecorder) -> dict | None:
+    """Everything derived from gold as a whole: the mention links, when the collection has them, the candidate
+    register and the projection. Links that cannot be made are recorded, and the projection goes ahead without."""
+    if options_of(lake).link_mentions:
+        try:
+            plan = link_mentions.plan(lake, version)
+            link_mentions.apply(lake, plan)
+            report = plan.report()
+            stats["links"] = {k: report[k] for k in ("links", "entities_linked", "files_changed")}
+            record.add("link", [{"status": "linked", "counts": stats["links"]}], version=version)
+        except Exception as e:
+            log.exception("linking mentions failed")
+            stats["links_error"] = repr(e)[:300]
+            record.add("link", [{"status": "failed", "error": repr(e)}], version=version)
+    candidates.build_register(lake, version)
+    return project(lake)
+
+
+def settle(lake: Store, stats: dict, record: RunRecorder) -> None:
     """Carry a change of scope, a withdrawal or a restore to everything served, before extraction: closing
     off content must not wait for a model. layout.RESCOPE goes last, so an interrupted run does this again."""
     version, moved = versions.active_version(lake), lake.exists(layout.RESCOPE)
@@ -202,8 +221,7 @@ def settle(lake: Store, stats: dict) -> None:
     served = served_summary(lake, version) if version else {"built": False}
     if served["built"] and (moved or served["stale"]):
         bind(lake)
-        candidates.build_register(lake, version)
-        project(lake)
+        _rebuild(lake, version, stats, record)
         _load(lake, stats)
     if moved:
         lake.delete(layout.RESCOPE)
@@ -249,7 +267,7 @@ def _sweep(lake: Store, client_factory, model_id: str, cfg: dict, record: RunRec
     refined = refine_all(lake, mapped=mapped_doc_ids(lake), approved=snapshot.gate(lake), should_stop=stop)
     record.add("refine", refined)
     stats["refined"] = sum(1 for r in refined if r["status"] == "refined")
-    settle(lake, stats)
+    settle(lake, stats, record)
     if stop():
         raise Cancelled
     profile = load_profile(lake)
@@ -283,8 +301,7 @@ def _sweep(lake: Store, client_factory, model_id: str, cfg: dict, record: RunRec
     record.add("extract", rows, version=versions.active_version(lake))
     stats["bind"] = bind(lake)
     if rows or redo or stats["bind"].get("written") or not lake.exists(layout.index_key(versions.active_version(lake), "summary")):
-        candidates.build_register(lake, versions.active_version(lake))
-        stats["projection"] = project(lake)
+        stats["projection"] = _rebuild(lake, versions.active_version(lake), stats, record)
     _load(lake, stats)
     if stop():
         raise Cancelled   # what it extracted is served; the rest waits for the next run

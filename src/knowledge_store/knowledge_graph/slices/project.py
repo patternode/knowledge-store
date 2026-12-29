@@ -159,6 +159,7 @@ def project(lake: Store) -> dict | None:
         labels, plabels = said(s, RDFS.label)
         aliases, paliases = said(s, SKOS.altLabel)
         pids = sorted({_short(str(p), base + "passage/") for p in ds.objects(s, KL.mentionedIn)})
+        named = sorted({_short(str(p), base + "passage/") for p in ds.objects(s, KL.namedIn)} - set(pids))
         edocs = sorted({passage_doc.get(base + "passage/" + p, "") for p in pids} - {""})
         scope = str(ds.value(s, KL.scope) or "")
         if not scope:
@@ -166,7 +167,7 @@ def project(lake: Store) -> dict | None:
         entities[iri] = {"id": _short(iri, base), "type": most_specific(types)[0], "types": types,
                          "label": (sorted(map(str, plabels)) or sorted(map(str, labels)) or [iri.rsplit("/", 1)[-1]])[0],
                          "aliases": sorted(map(str, aliases)),
-                         "attributes": [], "out": [], "in": [], "passages": pids, "docs": edocs,
+                         "attributes": [], "out": [], "in": [], "passages": pids + named, "docs": edocs,
                          "scope": scope}
         if scope == "public" and ptypes:
             entities[iri]["public"] = {"type": most_specific(ptypes)[0], "types": ptypes,

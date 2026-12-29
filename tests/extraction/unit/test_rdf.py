@@ -6,7 +6,8 @@ from rdflib import RDF, RDFS, XSD, Dataset, Literal, URIRef
 from rdflib.namespace import SKOS
 
 from extraction_spec import DOC_ID, doc, good_result, passages, run, spec
-from knowledge_store.extraction.domain.rdf import Iris, build_graph, data_base, label_messages, slug, to_nquads
+from knowledge_store.extraction.domain.naming import Naming
+from knowledge_store.extraction.domain.rdf import Iris, build_graph, data_base, label_messages, to_nquads
 from knowledge_store.ontology import KL
 
 NS = "https://example.org/missions#"
@@ -21,15 +22,15 @@ def test_the_data_base_replaces_the_namespace_fragment_with_id():
 
 
 def test_a_slug_is_lower_case_and_hyphenated():
-    assert slug("  Mission Alpha (2011)! ") == "mission-alpha-2011"
+    assert Naming().slug("Thing", "  Mission Alpha (2011)! ") == "mission-alpha-2011"
 
 
 def test_a_slug_is_capped_at_80_characters():
-    assert len(slug("a" * 200)) == 80
+    assert len(Naming().slug("Thing", "a" * 200)) == 80
 
 
 def test_a_name_with_no_letters_or_digits_slugs_to_a_hash():
-    assert slug("!!!") == slug("!!!") and len(slug("!!!")) == 12 and slug("!!!") != slug("???")
+    assert Naming().slug("Thing", "!!!") == Naming().slug("Thing", "!!!") and len(Naming().slug("Thing", "!!!")) == 12 and Naming().slug("Thing", "!!!") != Naming().slug("Thing", "???")
 
 
 def test_an_entity_iri_is_keyed_by_its_root_class():

@@ -18,7 +18,7 @@ from knowledge_store.platform_services.ports import Store
 
 log = logging.getLogger("run_records")
 
-JOBS = ("ingest", "refine", "extract")
+JOBS = ("ingest", "refine", "extract", "link")
 ERRORS = frozenset({"fetch_failed", "unsupported", "parse_failed", "empty", "rejected", "failed"})
 KEPT = ("doc_id", "source", "key", "status", "reason", "error", "scope", "passages", "counts", "candidates", "delta")
 MAX_TEXT = 500

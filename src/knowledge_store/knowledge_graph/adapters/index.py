@@ -10,11 +10,11 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import time
 from collections import Counter, defaultdict
 
 from knowledge_store.knowledge_graph.adapters import backends as graph
+from knowledge_store.kernel.mentions import tokens
 from knowledge_store.platform_services import layout
 from knowledge_store.knowledge_graph.domain import traverse
 from knowledge_store.knowledge_graph.domain.traverse import public_names
@@ -23,10 +23,6 @@ CACHE_S = 60
 MAX_QUERY = 200   # characters of a search query that are read
 PUBLIC_SUMMARY = ("profile", "version", "chain", "built_at")
 PUBLIC_HISTORY = ("version", "kind", "base", "published_at", "in_chain")
-
-
-def tokens(s: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", s.lower())
 
 
 class Index:

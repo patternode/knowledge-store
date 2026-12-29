@@ -308,12 +308,13 @@ class SparqlIndex:
             for r in self.client.select(
                     f"SELECT ?e ?k ?v ?g WHERE {{ VALUES ?e {{ {vals} }} GRAPH ?g {{ "
                     f"{{ ?e a ?v . BIND(\"t\" AS ?k) }} UNION {{ ?e rdfs:label ?v . BIND(\"l\" AS ?k) }} UNION "
-                    f"{{ ?e skos:altLabel ?v . BIND(\"a\" AS ?k) }} UNION {{ ?e ks:mentionedIn ?v . BIND(\"m\" AS ?k) }} }} }}"):
-                n = nodes.setdefault(self._short(value(r, "e"), ""), {"t": set(), "l": set(), "a": set(), "m": set(),
+                    f"{{ ?e skos:altLabel ?v . BIND(\"a\" AS ?k) }} UNION {{ ?e ks:mentionedIn ?v . BIND(\"m\" AS ?k) }} UNION "
+                    f"{{ ?e ks:namedIn ?v . BIND(\"n\" AS ?k) }} }} }}"):
+                n = nodes.setdefault(self._short(value(r, "e"), ""), {"t": set(), "l": set(), "a": set(), "m": set(), "n": set(),
                                                                      "pt": set(), "pl": set(), "pa": set()})
                 k, v = value(r, "k"), value(r, "v")
                 n[k].add(v)
-                if k != "m":
+                if k not in "mn":
                     stated.append((n, k, v, value(r, "g")))
             for r in self.client.select(
                     f"SELECT ?s ?p ?o ?src WHERE {{ VALUES ?x {{ {vals} }} "
@@ -328,7 +329,7 @@ class SparqlIndex:
         for n, k, v, g in stated:
             if public.get(g):
                 n["p" + k].add(v)
-        pids = {self._short(m, "passage") for n in nodes.values() for m in n["m"]} | {p for s in facts.values() for p in s}
+        pids = {self._short(m, "passage") for n in nodes.values() for m in n["m"] | n["n"]} | {p for s in facts.values() for p in s}
         self.passages.fetch(sorted(pids))
         out = {}
         for eid, n in nodes.items():
@@ -336,10 +337,11 @@ class SparqlIndex:
             if not types:
                 continue
             mentioned = sorted(self._short(m, "passage") for m in n["m"])
+            named = sorted({self._short(m, "passage") for m in n["n"]} - set(mentioned))
             docs = sorted({self.passages.get(p, {}).get("doc", "") for p in mentioned} - {""})
             out[eid] = {"id": eid, "type": self._most(types)[0], "types": types,
                         "label": (sorted(n["pl"]) or sorted(n["l"]) or [eid.rsplit("/", 1)[-1]])[0], "aliases": sorted(n["a"]),
-                        "attributes": [], "out": [], "in": [], "passages": mentioned, "docs": docs,
+                        "attributes": [], "out": [], "in": [], "passages": mentioned + named, "docs": docs,
                         "scope": "public" if any(self.docs.get(d, {}).get("scope", "public") == "public" for d in docs)
                         else "private"}
             ptypes = sorted({local_name(t) for t in n["pt"]} & set(types))

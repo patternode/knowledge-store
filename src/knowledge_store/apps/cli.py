@@ -23,6 +23,8 @@
     knowledge-store remap-citations [--apply]                point stored facts at the passages silver holds now
     knowledge-store link-gaps                                documents that others link to and the collection does not hold
     knowledge-store describe-documents [--apply]             read front matter and links again, without cutting passages again
+    knowledge-store regraph [--names words --synonyms f.json] [--apply]   what a naming rule merges, and move stored graphs to the configured one
+    knowledge-store link-mentions [--apply | --remove]       tie entities to passages that name them, with no model call
     knowledge-store cancel                                   ask the collection's running sweep to stop
 
 --lake is s3://bucket or a local directory; it defaults
@@ -141,6 +143,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--yes", action="store_true", help="run it; without this the plan is printed and nothing runs")
     p = sub.add_parser("remap-citations")
     p.add_argument("--apply", action="store_true")
+    p = sub.add_parser("regraph")
+    p.add_argument("--names", choices=["exact", "words"], help="try a naming rule instead of the collection's own")
+    p.add_argument("--synonyms", help="try a synonyms file instead of the collection's own")
+    p.add_argument("--apply", action="store_true", help="rewrite the stored graphs by the collection's own rule")
+    p = sub.add_parser("link-mentions")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--remove", action="store_true", help="take every mention link out of the stored graphs")
     sub.add_parser("cancel")
     sub.add_parser("link-gaps")
     p = sub.add_parser("describe-documents")
@@ -301,6 +310,14 @@ def _govern(args, root, lake) -> int:
             if args.apply:
                 remap_citations.apply(lake, p)
             _print({**p.report(), "applied": args.apply})
+        elif args.cmd == "regraph":
+            _print(_regraph(args, lake))
+        elif args.cmd == "link-mentions":
+            from knowledge_store.extraction.slices import link_mentions
+            p = link_mentions.plan(lake, per_entity=0 if args.remove else link_mentions.PER_ENTITY)
+            if args.apply or args.remove:
+                link_mentions.apply(lake, p)
+            _print({**p.report(), "applied": args.apply or args.remove, "next": "knowledge-store rerun reproject --yes"})
         elif args.cmd == "cancel":
             _print({"asked": run.request_cancel(lake)})
         elif args.cmd == "link-gaps":
@@ -313,6 +330,22 @@ def _govern(args, root, lake) -> int:
         print(f"knowledge-store: {e}", file=sys.stderr)
         return 2
     return 0
+
+
+def _regraph(args, lake) -> dict:
+    from knowledge_store.extraction.domain.naming import Naming
+    from knowledge_store.extraction.slices import regraph
+    from knowledge_store.extraction.slices.options import options_of
+    from knowledge_store.kernel.synonyms import Synonyms
+    own = options_of(lake).naming
+    trial = Naming(args.names or own.rule, Synonyms(json.loads(Path(args.synonyms).read_text(encoding="utf-8")))
+                   if args.synonyms else own.synonyms)
+    if args.apply and trial != own:
+        raise ValueError("--apply uses the collection's own rule: configure the new one first, so new documents follow it too")
+    p = regraph.plan(lake, naming=trial)
+    if args.apply:
+        regraph.apply(lake, p)
+    return {**p.report(), "applied": args.apply, "next": "knowledge-store rerun reproject --yes"}
 
 
 if __name__ == "__main__":

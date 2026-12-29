@@ -16,8 +16,8 @@
 <https://w3id.org/knowledge-store/core>
     a owl:Ontology ;
     rdfs:label "Knowledge Store core vocabulary"@en ;
-    owl:versionInfo "1.1.0" ;
-    owl:versionIRI <https://w3id.org/knowledge-store/core/1.1.0> ;
+    owl:versionInfo "1.2.0" ;
+    owl:versionIRI <https://w3id.org/knowledge-store/core/1.2.0> ;
     rdfs:seeAlso <https://github.com/patternode/knowledge-store/blob/main/docs/core-vocabulary.md> .
 
 ks:Document a owl:Class ;
@@ -48,6 +48,8 @@ ks:Cell a owl:Class ;
 ks:partOf a owl:ObjectProperty ; rdfs:domain ks:Passage ; rdfs:range ks:Document .
 ks:mentionedIn a owl:ObjectProperty ; rdfs:range ks:Passage ;
     rdfs:comment "An entity is named in this passage."@en .
+ks:namedIn a owl:ObjectProperty ; rdfs:range ks:Passage ;
+    rdfs:comment "The entity's name appears in this passage's text. Found by matching names, not stated by a fact, and written only for passages no fact of the entity cites."@en .
 ks:extractedFrom a owl:ObjectProperty ; rdfs:subPropertyOf prov:wasDerivedFrom ; rdfs:domain ks:Assertion ; rdfs:range ks:Passage .
 ks:recordedIn a owl:ObjectProperty ; rdfs:subPropertyOf prov:wasDerivedFrom ; rdfs:domain ks:Assertion ; rdfs:range ks:Cell ;
     rdfs:comment "An assertion is the value of this cell. A sibling of ks:extractedFrom, for a table rather than a passage."@en .

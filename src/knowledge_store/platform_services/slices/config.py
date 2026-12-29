@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from knowledge_store.kernel.synonyms import Synonyms
 from knowledge_store.platform_services.domain import layout
 from knowledge_store.platform_services.ports import Store
 
@@ -51,6 +52,7 @@ class Profile:
     question_link_labels: tuple[str, ...] = ()
     ontology_base: str = "https://example.org/ontology/lab#"
     language: str = "en"
+    synonyms: Synonyms | None = None   # config/synonyms.json, when the collection has one; not part of to_dict
 
     def prompt_context(self) -> str:
         """The profile as a short block for a model prompt."""
@@ -196,9 +198,10 @@ def sources_from_list(rows: list[dict]) -> tuple[SourceConfig, ...]:
 
 
 def load_profile(store: Store) -> Profile:
-    if store.exists(layout.CONFIG_PROFILE):
-        return profile_from_dict(json.loads(store.get(layout.CONFIG_PROFILE)))
-    return Profile()
+    profile = profile_from_dict(json.loads(store.get(layout.CONFIG_PROFILE))) if store.exists(layout.CONFIG_PROFILE) else Profile()
+    if store.exists(layout.CONFIG_SYNONYMS):
+        profile = replace(profile, synonyms=Synonyms(json.loads(store.get(layout.CONFIG_SYNONYMS))))
+    return profile
 
 
 def load_sources(store: Store) -> tuple[SourceConfig, ...]:

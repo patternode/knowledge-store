@@ -23,6 +23,7 @@ from rdflib import Graph
 from knowledge_store.platform_services import Profile
 from knowledge_store.ontology import CORE_SHAPES, CORE_TTL, OntologySpec
 from knowledge_store.ingestion import Passage
+from knowledge_store.extraction.domain.naming import Naming
 from knowledge_store.extraction.domain.rdf import build_graph, label_messages
 from knowledge_store.ontology import PROMPT_VERSION, TOOL_NAME, tool_spec
 from knowledge_store.extraction.domain.validate import clean_candidates, grounding_errors, shacl_errors, shape_errors
@@ -48,11 +49,27 @@ Rules:
 - When something important in the passages has no fitting type, relation or attribute in the ontology,
   do not force it into the nearest term. Record it under candidates, with a one-sentence definition,
   a short verbatim evidence span and the closest existing term. Candidates are how the ontology grows.
-- An empty list is a valid answer.
+{guidance}- An empty list is a valid answer.
 
 Ontology vocabulary:
 {vocabulary}
 """
+
+GUIDANCE = {"standard": "", "detailed": """\
+- Name an entity by a short noun phrase, never a whole sentence. Name a rule by its subject ("Visitor badge
+  time limit"), not by restating it, and put every amount, percentage and time limit in an attribute as a value.
+- Link a rule to what it governs: when a passage states that a rule applies to, limits or requires something
+  that is an entity, record that relation. Link only what the passage states, not every entity named near it.
+- Record a passage that lists items (steps, conditions, what is allowed and what is not) item by item: each
+  item gets its own entity, attribute value or relation, never one value standing for the whole list.
+- A passage that says something cannot be done, is excluded or is an exception states a fact of its own. Record
+  it against the thing it applies to; when the ontology has no term for it, record it under candidates.
+"""}
+
+REUSE_NOTE = (
+    "Entities other documents already hold, whose names this document uses. Where this document is about the "
+    "same thing as one of them, use its ref (k1, k2, ...) instead of declaring it again, and state facts about "
+    "it as usual. Declare an entity only for a thing that is not listed:")
 
 DELTA_NOTE = """
 This is a delta run: the ontology gained the terms above, and facts in the other terms are already
@@ -86,17 +103,21 @@ def render_passages(passages: list[Passage]) -> str:
 
 class Extractor:
     def __init__(self, client, model_id: str, spec: OntologySpec, profile: Profile, *,
-                 only: set[str] | None = None, max_tokens: int = 32000, shapes: Graph | None = None):
+                 only: set[str] | None = None, max_tokens: int = 32000, shapes: Graph | None = None,
+                 naming: Naming = Naming(), guidance: str = "standard"):
         """only: the focus terms of a delta run. shapes: the ontology version's own SHACL,
-        applied with the core provenance shapes."""
+        applied with the core provenance shapes. naming: which names are one entity. guidance: how much the
+        model is told about naming, rules and lists (GUIDANCE)."""
         self.client = client
         self.model_id = model_id
         self.spec = spec
         self.profile = profile
+        self.naming = naming
         self.only = only
         self.max_tokens = max_tokens
         vocab = spec.vocabulary_prompt(only)
-        self.system = SYSTEM.format(profile=profile.prompt_context(), vocabulary=vocab) + (DELTA_NOTE if only else "")
+        self.system = SYSTEM.format(profile=profile.prompt_context(), vocabulary=vocab,
+                                    guidance=GUIDANCE[guidance]) + (DELTA_NOTE if only else "")
         self.shapes = Graph().parse(str(CORE_SHAPES), format="turtle")
         if shapes is not None:
             self.shapes += shapes
@@ -111,11 +132,15 @@ class Extractor:
                     inferenceConfig={"maxTokens": self.max_tokens, "temperature": 0})
 
     @staticmethod
-    def first_messages(doc: dict, passages: list[Passage], known: dict[str, dict] | None = None) -> list[dict]:
+    def first_messages(doc: dict, passages: list[Passage], known: dict[str, dict] | None = None,
+                       hints: list[str] | None = None) -> list[dict]:
         head = f"Document: {doc.get('title') or doc.get('name') or doc['doc_id']} (source: {doc.get('source')})."
         if known:
             rows = "\n".join(f"- {ref}: {v['type']} \"{v['name']}\"" for ref, v in known.items())
-            head += f"\n\nKnown entities:\n{rows}"
+            reused = any(v.get("mention") for v in known.values())
+            head += f"\n\n{REUSE_NOTE if reused else 'Known entities:'}\n{rows}"
+        if hints:
+            head += "\n\nOther names this collection uses for the same thing:\n" + "\n".join(f"- {h}" for h in hints)
         return [{"role": "user", "content": [{"text": f"{head}\n\n{render_passages(passages)}"}]}]
 
     def _converse(self, messages: list[dict], tool: dict) -> dict:
@@ -146,7 +171,8 @@ class Extractor:
             return errors, None
         errors = grounding_errors(result, self.spec, passages)
         try:
-            g, where = build_graph(result, spec=self.spec, doc=doc, passages=passages, run=run, known=known)
+            g, where = build_graph(result, spec=self.spec, doc=doc, passages=passages, run=run, known=known,
+                                   naming=self.naming)
             conforms, msgs, _ = shacl_errors(g, self.shapes, self.tbox)
         except (KeyError, ValueError, TypeError, AttributeError, ArithmeticError) as e:
             return errors + [f"result could not be converted: {e!r}"], None
@@ -155,10 +181,11 @@ class Extractor:
         return errors, g
 
     def extract(self, doc: dict, passages: list[Passage], run: dict, *,
-                known: dict[str, dict] | None = None, first_response: dict | None = None) -> ExtractionOutcome:
+                known: dict[str, dict] | None = None, first_response: dict | None = None,
+                hints: list[str] | None = None) -> ExtractionOutcome:
         known_refs = list(known or {})
         tool = tool_spec(self.spec, only=self.only, known_refs=known_refs)
-        messages = self.first_messages(doc, passages, known)
+        messages = self.first_messages(doc, passages, known, hints)
         usage = dict.fromkeys(USAGE_KEYS, 0)
         repairs = 0
         pending = first_response

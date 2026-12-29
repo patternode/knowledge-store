@@ -62,6 +62,7 @@ TERM_REQUESTS = "ontology/requests"   # the chat's requests for terms it lacked:
 CONFIG_SOURCES = "config/sources.json"
 CONFIG_PROFILE = "config/profile.json"
 CONFIG_SETTINGS = "config/settings.json"
+CONFIG_SYNONYMS = "config/synonyms.json"   # optional: other names for the same thing (kernel/synonyms.py)
 CONFIG_ONTOLOGY = "config/ontology"   # a provided ontology: ontology.ttl, optional shapes.ttl
 STATUS = "portal/status.json"
 GRAPH_POINTER = "gold/graph.json"
@@ -123,6 +124,17 @@ def gold_prefix(version: str) -> str:
 
 def graph_key(version: str, doc_id: str) -> str:
     return f"{GOLD}/{version}/graph/{doc_id}.nq"
+
+
+LINKS_GRAPH = "/links"   # added to a document graph's IRI: the name of the graph that holds its mention links
+
+
+def without_links(data: bytes) -> bytes:
+    """A document's N-Quads as extraction wrote them, byte for byte, without the lines of its mention links."""
+    end = (LINKS_GRAPH + "> .").encode()
+    if end not in data:
+        return data
+    return b"".join(ln for ln in data.splitlines(keepends=True) if not ln.rstrip().endswith(end))
 
 
 def extraction_key(version: str, doc_id: str) -> str:

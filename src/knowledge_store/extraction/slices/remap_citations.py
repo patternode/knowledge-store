@@ -76,7 +76,7 @@ def _narrow(groups: list[list[str]], candidates: list[Passage]) -> list[Passage]
 
 
 def _cited(data: bytes) -> set[str]:
-    return {unquote(m.group(2)) for m in _CITED.finditer(data.decode())}
+    return {unquote(m.group(2)) for m in _CITED.finditer(layout.without_links(data).decode())}
 
 
 def _old_passages(lake: Store, doc_id: str, missing: set[str]) -> dict[str, Passage]:
@@ -155,7 +155,7 @@ def _describe(g, q: Passage, base: str, doc) -> None:
 
 def _rewrite_graph(data: bytes, mapping: dict[str, list[Passage]], p: Plan) -> bytes:
     ds = Dataset()
-    ds.parse(data=data.decode(), format="nquads")
+    ds.parse(data=layout.without_links(data).decode(), format="nquads")   # links are made again when gold is projected
     g = next(c for c in ds.graphs() if len(c))
     for node, pid in _stale_nodes(g, mapping).items():
         base = str(node).split(_PASSAGE, 1)[0] + _PASSAGE
@@ -185,7 +185,8 @@ def _rewrite_record(rec: dict, mapping: dict[str, list[Passage]]) -> dict | None
         return None
     out = copy.deepcopy(rec)
     result = out["result"]
-    names = {e["ref"]: [e["name"], *(e.get("aliases") or [])] for e in result.get("entities") or [] if "ref" in e}
+    names = {ref: [v.get("name") or ""] for ref, v in (out.get("reused") or {}).items()}
+    names |= {e["ref"]: [e["name"], *(e.get("aliases") or [])] for e in result.get("entities") or [] if "ref" in e}
     for e in result.get("entities") or []:
         _move(e, [[e.get("name") or "", *(e.get("aliases") or [])]], mapping)
     for a in result.get("attributes") or []:

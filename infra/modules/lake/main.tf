@@ -21,7 +21,7 @@ terraform {
 variable "name" { type = string }
 variable "collections" {
   type        = any
-  description = "collection id => {sources, profile, settings}, written to collections/<id>/config/*.json"
+  description = "collection id => {sources, profile, settings, synonyms (optional)}, written to collections/<id>/config/*.json"
 }
 variable "ontology_files" {
   type        = map(string)
@@ -116,10 +116,11 @@ locals {
     "${id}/profile"  = c.profile
     "${id}/settings" = c.settings
   }]...)
+  synonym_files = { for id, c in var.collections : "${id}/synonyms" => c.synonyms if try(c.synonyms, null) != null }
 }
 
 resource "aws_s3_object" "collection_config" {
-  for_each     = local.config_files
+  for_each     = merge(local.config_files, local.synonym_files)
   bucket       = aws_s3_bucket.lake.id
   key          = "collections/${split("/", each.key)[0]}/config/${split("/", each.key)[1]}.json"
   content      = jsonencode(each.value)

@@ -34,7 +34,7 @@ def _result(ids: list[str], limit: int, failures: list[dict]) -> dict:
 
 def _graph(lake: Store, version: str, doc_id: str) -> Dataset:
     ds = Dataset(default_union=True)
-    ds.parse(data=lake.get(layout.graph_key(version, doc_id)).decode(), format="nquads")
+    ds.parse(data=layout.without_links(lake.get(layout.graph_key(version, doc_id))).decode(), format="nquads")
     return ds
 
 

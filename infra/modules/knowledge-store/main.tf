@@ -51,7 +51,9 @@ locals {
       extraction_workers       = var.extraction_workers
       corpus_approval          = c.governance.corpus_approval
       documents                = c.documents
+      extraction               = c.extraction
     }
+    synonyms = c.synonyms_file == null ? null : jsondecode(file(c.synonyms_file))
   } }
 
   # Provided ontologies: "<collection>/<file>" => local path, for the lake's config/ontology/.

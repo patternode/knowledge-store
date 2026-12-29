@@ -4,8 +4,9 @@ One named graph per (ontology version, document), so a document's facts at a ver
 replaced atomically and a later version's delta sits beside them. IRIs are content-derived:
 
     entity     <data>/entity/<root class>/<slug of name>   the same name and root type across
-                                                           documents is one node (naive entity
-                                                           resolution: see the README's limits)
+                                                           documents is one node; which names are
+                                                           the same is the collection's rule
+                                                           (naming.py)
     assertion  <data>/assertion/<hash of s, p, o>          one reified statement per fact
     passage    <data>/passage/<passage id>
     document   <data>/doc/<doc id>
@@ -19,7 +20,6 @@ with different ontologies never mint the same IRIs.
 from __future__ import annotations
 
 import hashlib
-import re
 from urllib.parse import quote
 
 from rdflib import RDF, RDFS, XSD, Dataset, Graph, Literal, URIRef
@@ -27,6 +27,7 @@ from rdflib.namespace import SKOS
 
 from knowledge_store.ontology import DATATYPES, KL, OntologySpec
 from knowledge_store.ingestion import Passage
+from knowledge_store.extraction.domain.naming import Naming
 from knowledge_store.extraction.domain.validate import parse_value
 
 
@@ -34,21 +35,18 @@ def data_base(spec: OntologySpec) -> str:
     return spec.namespace.rstrip("#/") + "/id/"
 
 
-def slug(name: str) -> str:
-    s = re.sub(r"[^0-9a-z]+", "-", name.lower()).strip("-")
-    return s[:80] or hashlib.sha1(name.encode(), usedforsecurity=False).hexdigest()[:12]
-
-
 class Iris:
-    def __init__(self, spec: OntologySpec):
+    def __init__(self, spec: OntologySpec, naming: Naming = Naming()):
         self.spec = spec
+        self.naming = naming
         self.base = data_base(spec)
 
     def _iri(self, *parts: str) -> URIRef:
         return URIRef(self.base + "/".join(quote(str(p), safe="-_.") for p in parts))
 
     def entity(self, cls: str, name: str) -> URIRef:
-        return self._iri("entity", self.spec.root(cls), slug(name))
+        root = self.spec.root(cls)
+        return self._iri("entity", root, self.naming.slug(root, name))
 
     def passage(self, pid: str) -> URIRef:
         return self._iri("passage", pid)
@@ -68,11 +66,11 @@ class Iris:
 
 
 def build_graph(result: dict, *, spec: OntologySpec, doc: dict, passages: list[Passage], run: dict,
-                known: dict[str, dict] | None = None) -> tuple[Graph, dict[str, str]]:
+                known: dict[str, dict] | None = None, naming: Naming = Naming()) -> tuple[Graph, dict[str, str]]:
     """The document's graph, and node IRI -> item label ("entities[2]") for mapping SHACL
     messages back to the items that produced them. known: ref -> {"iri", "type"} of entities
-    already held for this document (delta runs)."""
-    ids = Iris(spec)
+    already held for this document (delta runs), or with "mention", for others it may name."""
+    ids = Iris(spec, naming)
     g = Graph()
     g.bind("ks", KL)
     g.bind("skos", SKOS)
@@ -141,6 +139,19 @@ def build_graph(result: dict, *, spec: OntologySpec, doc: dict, passages: list[P
     for i, rel in enumerate(result.get("relations") or []):
         prop = spec.relations[rel["predicate"]]
         reify(ents[rel["subject"]], URIRef(prop.iri), ents[rel["object"]], rel, f"relations[{i}]")
+
+    # An entity reused from another document is named here too: with its label, its type and the passages that
+    # state facts about it, this document counts among those that mention it.
+    for ref, v in (known or {}).items():
+        if not v.get("mention"):
+            continue
+        about = [c for a in result.get("attributes") or [] if a["entity"] == ref for c in cite(a)]
+        about += [c for rel in result.get("relations") or [] if ref in (rel["subject"], rel["object"]) for c in cite(rel)]
+        if about:
+            g.add((ents[ref], RDF.type, spec.iri_of(v["type"])))
+            g.add((ents[ref], RDFS.label, Literal(v["name"])))
+            for c in about:
+                g.add((ents[ref], KL.mentionedIn, c))
 
     for pid in used:
         p = by_id[pid]
