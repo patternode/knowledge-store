@@ -117,7 +117,7 @@ Step through the flows in the [animated walkthrough](./scenarios.html).
 |---|---|---|---|---|
 | 1 | 01 Administrator | 02 Landing folder | upload files under landing/<collection>/ | IF-01 |
 | 2 | 02 Landing folder | 03 Upload trigger | emit object created | IF-02 |
-| 3 | 03 Upload trigger | 04 Sweep | start one task; a lock makes sure only one sweeps | IF-03 |
+| 3 | 03 Upload trigger | 04 Sweep | start one task; a lock makes sure only one sweeps a collection | IF-03 |
 | 4 | 04 Sweep | 05 Lake | ingest to bronze by content hash; refine to silver passages | IF-04 |
 | 5 | 04 Sweep | 05 Lake | extract against the active version; bind mapped tables; project; load the graph, the backends and the passage index | IF-04 |
 | 6 | 04 Sweep | 05 Lake | write portal/status.json ready | IF-04 |

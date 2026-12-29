@@ -9,7 +9,7 @@ the same date.
 ## In short
 
 - The graph database is not the first limit. The pipeline is. One Fargate task sweeps the whole
-  lake under one lock, extracts with four threads, and rebuilds the whole projection in 4 GB of
+  lake under one lock a collection, extracts with four threads, and rebuilds the whole projection in 4 GB of
   memory whenever one document changes. At an organisation's scale those steps take weeks, or run
   out of memory, long before Neptune is under strain.
 - The second limit is the portal's in-memory projection, which is meant for tens of thousands of
@@ -51,7 +51,7 @@ the number of versions as well as the corpus.
 | Part | Today | Scales out | Scales up | First limit at an organisation's scale |
 |---|---|---|---|---|
 | Lake (S3) | One bucket, prefixed by collection | Yes, without limit | n/a | None |
-| Pipeline (ECS Fargate) | One task, 1 vCPU and 4 GB, one lock over the whole lake | No: one sweep at a time, collections in series | Only by editing the module (`cpu`, `memory` are not passed through) | Extraction time; `project` running out of memory |
+| Pipeline (ECS Fargate) | One task, 1 vCPU and 4 GB, one lock a collection | By collection: one sweep of each at a time, and a task takes them in series | Only by editing the module (`cpu`, `memory` are not passed through) | Extraction time; `project` running out of memory |
 | Extraction (Bedrock) | 4 threads, one model call per document, synchronous | Threads only (`extraction_workers`) | n/a | Model throughput quotas and wall-clock time |
 | Projection (`gold/<v>/index/*.json`) | Rebuilt in full by one process; loaded whole by the portal and tool Lambdas | No | Lambda memory, up to 10 GB | Memory, beyond tens of thousands of entities |
 | Knowledge graph (Neptune) | One `db.t3.medium` writer, no readers; Serverless up to 8 NCU as an option | Readers, up to 15 (none used) | Instance class, up to x2iedn.32xlarge (4 TiB) | The loader, then the instance's cache |
@@ -61,11 +61,10 @@ the number of versions as well as the corpus.
 
 ### The pipeline
 
-- One writer for the whole lake. `run()` takes one lock on the lake's root and sweeps the
-  collections one after another inside it
-  ([`apps/sweep.py`](../../../src/knowledge_store/apps/sweep.py), `run`). More collections make
-  a longer sweep, not more parallel work. The EventBridge Pipe starts a task per upload
-  (`batch_size = 1`), and every task but one exits on the lock.
+- One writer for each collection. `run()` takes each collection's own lock in turn and skips one
+  that another task holds, so tasks can work on different collections at once
+  ([`apps/sweep.py`](../../../src/knowledge_store/apps/sweep.py), `run`). The EventBridge Pipe starts a task per upload (`batch_size = 1`), and a task that finds
+  every lock taken exits.
 - Extraction is four threads in one task, one Converse loop per document with up to two repair
   rounds ([`extraction/slices/extract.py`](../../../src/knowledge_store/extraction/slices/extract.py),
   [`extraction/slices/extractor.py`](../../../src/knowledge_store/extraction/slices/extractor.py)). SHACL validation
@@ -92,8 +91,7 @@ What would scale it, in order of payoff:
 
 1. Batch inference for backfills and full re-extraction (half the price, and no longer bound by
    four threads). The README already names it as the next step.
-2. Fan the per-document steps out: one lock per collection instead of one per lake, and the
-   extract step run as many tasks (ECS tasks per shard of documents, or Step Functions Distributed
+2. Fan the per-document steps out: the extract step run as many tasks (ECS tasks per shard of documents, or Step Functions Distributed
    Map), each idempotent as it already is.
 3. Make `project` incremental, or move it to a job sized for the corpus. A per-document projection
    merged by key, or the projection written straight to the document store

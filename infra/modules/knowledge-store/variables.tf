@@ -39,6 +39,8 @@ variable "collections" {
                      Structured lookup is on for that collection when the directory also holds
                      mappings.yaml and, optionally, metrics.osi.yaml. A collection without those
                      files is unchanged. Upload the mapped CSVs with the documents.
+      governance     what waits for a person. corpus_approval: off (the default) or required, when
+                     a new or changed document waits in bronze until someone approves the corpus.
   EOT
   type = map(object({
     profile = optional(object({
@@ -56,6 +58,9 @@ variable "collections" {
     })))
     ontology_mode = optional(string, "curated")
     ontology_dir  = optional(string)
+    governance = optional(object({
+      corpus_approval = optional(string, "off")
+    }), {})
   }))
   default = { default = {} }
   validation {
@@ -65,6 +70,10 @@ variable "collections" {
   validation {
     condition     = alltrue([for k, v in var.collections : v.ontology_dir == null || fileexists("${coalesce(v.ontology_dir, ".")}/ontology.ttl")])
     error_message = "an ontology_dir must hold ontology.ttl."
+  }
+  validation {
+    condition     = alltrue([for k, v in var.collections : contains(["off", "required"], v.governance.corpus_approval)])
+    error_message = "governance.corpus_approval is off or required."
   }
 }
 

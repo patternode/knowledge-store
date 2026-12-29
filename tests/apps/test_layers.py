@@ -296,6 +296,24 @@ def test_serving_can_be_built_again_without_a_document_or_a_model(root, lake):
     assert len(served(lake)) == len(DOCS)
 
 
+def test_a_document_says_why_it_is_not_served(root, lake):
+    d, version = doc(lake), "0.1.0"
+    index = json.loads(lake.get(layout.index_key(version, "docs")))
+    put_json(lake, layout.index_key(version, "docs"), {k: v for k, v in index.items() if k != d})
+    assert layers.document(lake, d)["served"]["state"] == "not_served"
+    lake.delete(layout.index_key(version, "summary"))
+    lake.delete(layout.index_key(version, "docs"))
+    assert layers.document(lake, d)["served"]["state"] == "not_built"
+    from knowledge_store.extraction.slices.extract import extract_all
+    with pytest.raises(ValueError, match="names its documents"):
+        extract_all(lake, None, "fake", None, redo=True)
+
+
+def test_an_older_releases_lock_counts_until_it_is_stale(root):
+    root.put(layout.PIPELINE_LOCK, json.dumps({"owner": "old", "at": 0}).encode())
+    assert "m" in sweep.run(root, FakeClient, "fake")
+
+
 def test_a_bad_rerun_is_refused(root, lake):
     withdrawals.withdraw(lake, [doc(lake)], by="kate", reason="r")
     for stage, ids in [("nope", ["a" * 64]), ("extract", []), ("extract", ["../x"]), ("extract", ["0" * 64]),

@@ -55,7 +55,7 @@ This block absorbed ABB-001 Source adapters, ABB-003 Document refinement, ABB-00
 
 ## 1  Purpose
 
-The store stays current without an operator because every stage runs again safely and one sweep runs at a time. The pipeline is the container; its stages are components, each the model of one bounded context (ingestion, ontology, extraction, knowledge graph) that runs inside this one process until the deployables are split along the contexts.
+The store stays current without an operator because every stage runs again safely and one sweep of a collection runs at a time. The pipeline is the container; its stages are components, each the model of one bounded context (ingestion, ontology, extraction, knowledge graph) that runs inside this one process until the deployables are split along the contexts.
 
 ## 2  Building block
 
@@ -122,7 +122,7 @@ The components below are the boxes of this container's component diagram, which 
 ### 2.3  Attributes
 
 - **Idempotence.** Same bytes, same passages, same ids, across sweeps and machines; each stage skips what is done
-- **Safety.** Only one sweep at a time; document content is untrusted and never executed
+- **Safety.** Only one sweep of a collection at a time; document content is untrusted and never executed
 - **Cost bound.** Discovery samples a fixed number of documents; extraction runs once per document per version
 - **Convergence.** The sweep repeats until a round changes nothing
 

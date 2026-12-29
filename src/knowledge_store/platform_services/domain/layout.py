@@ -72,7 +72,7 @@ KB_PASSAGES = "kb/passages"                # kb/passages/<collection>/<passage i
                                            # at the lake's root: the Knowledge Base's one data source
 CORPUS_SNAPSHOTS = "corpus/snapshots"
 WITHDRAWN = "withdrawn"
-PIPELINE_LOCK = "locks/pipeline.json"   # one in each collection; a release before 0.10 took one for the whole lake
+PIPELINE_LOCK = "locks/pipeline.json"   # one in each collection; earlier releases took one for the whole lake
 PIPELINE_CANCEL = "locks/cancel.json"   # a request that the run holding the lock stop; it names that run's owner
 MANIFESTS = "manifests"
 

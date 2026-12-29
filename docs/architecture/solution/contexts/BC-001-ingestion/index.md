@@ -55,14 +55,17 @@ Sources, documents, passages and the lake's layers: getting content in, keeping 
 | Passage | A deterministic chunk of a document, about 1,800 characters, with an id derived from the document and the chunk; the unit a citation points at |
 | Landing, bronze, silver, gold | The lake's layers: uploads as they came, immutable copies, parsed text and passages, the record per ontology version |
 | Collection | One corpus with its own ontology, sources and profile, under collections/<id>/ |
-| Sweep | One idempotent pass over every stage, under a lock, repeated until a round changes nothing |
+| Withdrawn | A document taken out of use: bronze keeps it, nothing reads or serves it, and it can be restored |
+| Corpus snapshot | The documents and scopes a person approved; with approval required, only these are refined |
+| Sweep | One idempotent pass over every stage of a collection, under its lock, repeated until a round changes nothing |
 | Scope | Public or private, stated on a source and carried on every document |
 
 ## Where the model lives today
 
 - `ingestion/domain/` (chunking into passages, HTML text, the parsers chosen by format)
-- `ingestion/slices/ingest.py, refine.py` (bronze from a source's items; silver documents and passages)
+- `ingestion/slices/ingest.py, refine.py` (bronze from a source's items; silver documents and passages), `stage_status.py` (what each document's stage is) and `snapshot.py` (corpus approval)
 - `ingestion/ports.py` (SourceAdapter) and `ingestion/adapters/` (S3 landing, a local folder, web pages; the registry and the `knowledge_store.adapters` entry points)
+- `apps/ingestion_worker.py`: a composition root that runs sweeps from a queue of jobs; nothing deploys it by default
 - `apps/sweep.py`: the sweep that runs every context in turn is a composition root, not part of this context
 
 The sweep composes every stage in one process and calls into BC-002, BC-003 and BC-004 directly; the lake port (Store) is the one boundary every context shares. Terraform writes the collection configuration into the lake, so configuration is an input, not something this context owns.

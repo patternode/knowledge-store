@@ -62,7 +62,8 @@ The components below are the boxes of this container's component diagram, which 
 - **Layout.** One module of key builders: bronze by content hash, silver by document id, gold by version, ontology by version, kb, locks, config and usage
 - **Layers.** landing (as uploaded, never modified by code), bronze (immutable, one copy per distinct file), silver (parsed text and passages), gold (facts, extractions, candidates, structured snapshots and the index, per version)
 - **Ontology versions.** ontology/versions/<v> with the master, the shapes, the manifest with checksums and every rendition; drafts, the candidate register, requests and the active pointer (ST-005, CT-006)
-- **Lock and status.** locks/pipeline.json with a TTL and conditional writes; portal/status.json per collection
+- **Lock and status.** locks/pipeline.json with a TTL and conditional writes, and portal/status.json, both per collection
+- **Governance records.** Withdrawn documents and approved corpus snapshots per collection, each with who and why
 - **Ledger.** usage/ledger/dt=<day>/ with one row per model call (ST-016)
 - **Conditional write.** put_if_absent for the lock and bronze/_seen
 - **Collections.** config/collections.json and collections/<id>/config, written by Terraform, read by everything

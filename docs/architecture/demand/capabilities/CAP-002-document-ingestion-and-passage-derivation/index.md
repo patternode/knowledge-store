@@ -71,7 +71,8 @@ A citation is only as stable as the thing it points at. Ingestion keeps the byte
 | Content addressing | One bronze copy per distinct file, with every source key that named it | In place |
 | Parsing | Bytes to text and title, by extension then content type | In place |
 | Passage derivation | Deterministic chunks with content-derived ids | In place |
-| Sweep orchestration | Idempotent stages under one lock, started by uploads or a schedule | In place |
+| Sweep orchestration | Idempotent stages under one lock a collection, started by uploads, a schedule or a queue | In place |
+| Corpus governance | Layer status, withdrawal and restore, approval of the corpus, checks on what is served, reruns of one stage | In place |
 
 ## 4  What the implementation does today
 

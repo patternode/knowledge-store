@@ -10,6 +10,7 @@ The reasoning behind the architecture, written as it was worked out and kept as 
 | [Graph and document backends](aws/backends.md) | Optional Neo4j, Apache AGE and MongoDB projections behind the same API | ADR-008, SBB-011 |
 | [Structured lookup](aws/structured.md) | A mapped table beside the documents, so an answer can cite a cell | ADR-009, CN-003 |
 | [Scalability](aws/scalability.md) | What limits each part as a collection grows; Neptune against Neo4j | CN-001 |
+| [Governing the layers](layers.md) | What each layer holds, and how a person withdraws, approves, checks and reruns documents | ST-010, ST-019, CAP-002 |
 | [Security design](security.md) | How the design keeps people, data and spend safe | ADR-002, ADR-003, the controls of RA-001 |
 | [Permissions, protection and classification from the source](source-controls.md) | How a document's permissions, protection and classification travel with its passages | CN-002, ADR-010 |
 | [Target-state view by subdomain](target-state-view.md) | How the domain and its subdomains map down the continuum, an overlay of numbers drawn from the stage tool, the logical view against the deployables, and what the method would need | The generated [target-state page](../architecture/target-state.md); CN-006 as the test case |
