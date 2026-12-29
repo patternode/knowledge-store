@@ -13,6 +13,7 @@ _EXPORTS: dict[str, str] = {
     "QuestionScreen": "ports",
     "agent_client": "@adapters.agent_client",
     "answer_locally": "adapters.agent_app",
+    "failure": "adapters.agent_app",
     "fallback_chat": "@adapters.fallback_chat",
     "run": "adapters.agent_app",
     "streamed": "adapters.agent_app",

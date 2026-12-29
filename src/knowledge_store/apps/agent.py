@@ -10,7 +10,7 @@ import logging
 import os
 
 from knowledge_store.access import agent_quota as quotas
-from knowledge_store.answering import FAILED, Guardrail, GatewayTools, run, streamed
+from knowledge_store.answering import Guardrail, GatewayTools, failure, run, streamed
 
 log = logging.getLogger("agent")
 
@@ -58,9 +58,9 @@ def make_app(quota: "quotas.AgentQuota | None" = None):
             return streamed(work)  # a generator: the runtime sends it as server-sent events
         try:
             return work()
-        except Exception:  # report to the caller rather than a bare 500; the detail is logged
+        except Exception as e:  # report to the caller rather than a bare 500; the detail is logged
             log.exception("question failed")
-            return {"error": FAILED}
+            return {"error": failure(e)}
 
     return app
 

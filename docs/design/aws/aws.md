@@ -103,6 +103,7 @@ says the sources cannot answer the question, and lists what was missing. The che
 | Model calls per question | 14 | `valves.max_model_calls`, the hard stop |
 | Output tokens per model call | 8000 | `valves.max_output_tokens` |
 | Repair turns | 1 | `valves.grounding_repairs` |
+| Answer pace | thorough | `valves.answer_pace`: `fast`, `progressive` or `thorough`; every pace checks its claims the same way |
 | Question length, history | 2000 characters, 6 turns | the agent |
 | Guardrail | on | `guardrail`: prompt attacks and harmful content in questions; grounding of each claim against the passage, cell, or figure it cites |
 | Table queries | the catalog questions below | `valves.TABLE_QUERIES`; added to the prompt when the collection's mapping has the attribute or metric |

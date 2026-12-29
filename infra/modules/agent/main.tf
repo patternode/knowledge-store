@@ -131,6 +131,7 @@ variable "valves" {
     reserved_model_calls = optional(number, 4)
     max_output_tokens    = optional(number, 8000)
     grounding_repairs    = optional(number, 1)
+    answer_pace          = optional(string, "thorough")
   })
   default = {}
 }
@@ -513,6 +514,7 @@ resource "aws_bedrockagentcore_agent_runtime" "agent" {
     RESERVED_MODEL_CALLS = tostring(var.valves.reserved_model_calls)
     MAX_OUTPUT_TOKENS    = tostring(var.valves.max_output_tokens)
     GROUNDING_REPAIRS    = tostring(var.valves.grounding_repairs)
+    ANSWER_PACE          = var.valves.answer_pace
     }, var.guardrail.enabled ? {
     GUARDRAIL_ID      = aws_bedrock_guardrail.this[0].guardrail_id
     GUARDRAIL_VERSION = aws_bedrock_guardrail_version.this[0].version

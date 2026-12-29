@@ -65,7 +65,7 @@ from knowledge_store.access.adapters import site_grant
 from knowledge_store.answering import workbench
 from knowledge_store.access.domain.claims import private_reader, subject
 from knowledge_store.answering import valves
-from knowledge_store.platform_services import load_profile
+from knowledge_store.platform_services import load_profile, model_faults
 from knowledge_store.knowledge_graph import traverse
 from knowledge_store.platform_services import S3Store, put_json, store_from_uri
 from knowledge_store.answering import agent_client
@@ -222,7 +222,8 @@ PROGRESS_EVERY_S = 1.0
 
 class Progress:
     """Keeps a running question's steps in the chat state as they arrive, at most once every
-    PROGRESS_EVERY_S, so polling shows them without a write per step."""
+    PROGRESS_EVERY_S, so polling shows them without a write per step. The first answer is written at
+    once: it is what the person is waiting to read."""
 
     def __init__(self, job: dict, every: float = PROGRESS_EVERY_S):
         self.job, self.every, self.steps, self.last = job, every, [], 0.0
@@ -230,7 +231,7 @@ class Progress:
     def __call__(self, step: dict) -> None:
         self.steps.append(step)
         now = time.monotonic()
-        if now - self.last >= self.every:
+        if step.get("kind") == "first" or now - self.last >= self.every:
             self.last = now
             try:
                 state().put_chat(self.job["id"], self.job["sub"],
@@ -282,7 +283,7 @@ def answer_job(job: dict) -> None:
             record_usage(cid, out)
     except Exception as e:
         log.exception("chat failed")
-        msg = str(e)[:500] if isinstance(e, Failed) else "The question could not be answered. Try again later."
+        msg = str(e)[:500] if isinstance(e, Failed) else model_faults.reason(e) or "The question could not be answered. Try again later."
         item = {"status": "failed", "mode": mode, "error": msg, "steps": progress.steps}
     state().put_chat(job["id"], job["sub"], item)
 

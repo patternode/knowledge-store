@@ -12,7 +12,7 @@ pytest.importorskip("pydantic")
 
 from knowledge_store.answering.adapters import agent_app as app
 from knowledge_store.answering.domain import grounding
-from knowledge_store.answering.domain import valves  # noqa: E402
+from knowledge_store.answering.domain import loop_guard, valves  # noqa: E402
 from knowledge_store.answering.domain.grounding import Citation, Claim, GroundedAnswer  # noqa: E402
 from knowledge_store.knowledge_graph.adapters import gateway  # noqa: E402
 from test_review_fixes import mixed  # noqa: F401,E402
@@ -171,10 +171,77 @@ def test_a_failing_agent_claims_nothing(mixed):
 
 
 def test_a_spent_model_budget_is_said_plainly():
-    counts, _, before_model = app.limit_hooks()
+    counts, _, _, before_model = app.limit_hooks()
     for _ in range(app.valves.MAX_MODEL_CALLS + 1):
         before_model(type("E", (), {})())
-    assert app._failure(counts) == app.BUDGET_SPENT and app._failure({}) == app.FAILED
+    assert app.failure(None, counts) == app.BUDGET_SPENT and app.failure() == app.FAILED
+
+
+def test_a_fault_reaching_the_model_is_named_and_its_text_is_not_shown(mixed):
+    root, _ = mixed
+
+    class ThrottlingException(Exception):
+        pass
+
+    class Busy:
+        messages = []
+
+        def __call__(self, prompt):
+            raise RuntimeError("event loop") from ThrottlingException("arn:aws:bedrock:secret")
+    out = app.answer("Who launched Mission Alpha?", "m", None, Tools(root), agent_factory=Busy)
+    assert out["abstained"] and "rate limit" in out["error"] and out["steps"][-1]["detail"] == out["error"]
+    assert "arn:" not in json.dumps(out)
+    gaps = app.analyse("Who launched Mission Alpha?", "m", Tools(root), agent_factory=Busy)
+    assert gaps["error"] == out["error"]
+
+
+def test_an_answer_cut_short_says_so():
+    assert app.failure(type("MaxTokensReachedException", (Exception,), {})()) == app.TOO_LONG
+
+
+def call(name, args, use_id):
+    return SimpleNamespace(cancel_tool=False, tool_use={"name": name, "input": args, "toolUseId": use_id}, result=None)
+
+
+def came_back(event, **result):
+    event.result = result
+    return event
+
+
+def test_the_same_lookup_again_is_refused_and_a_failed_one_may_be_retried():
+    counts, before_tool, after_tool, _ = app.limit_hooks()
+    first = call("read_passages", {"ids": ["a"]}, "1")
+    before_tool(first)
+    after_tool(came_back(first, status="success", content=[{"text": '{"error": "the store is busy"}'}]))
+    again = call("read_passages", {"ids": ["a"]}, "2")
+    before_tool(again)
+    assert again.cancel_tool is False and counts["tool_errors"] == 1   # the first try failed
+    after_tool(came_back(again, status="success", content=[{"text": '{"passages": []}'}]))
+    third = call("read_passages", {"ids": ["a"]}, "3")
+    before_tool(third)
+    assert third.cancel_tool == loop_guard.REPEATED and counts["tools_refused"] == 1
+    after_tool(came_back(third, status="error", content=[{"text": loop_guard.REPEATED}]))
+    other = call("read_passages", {"ids": ["b"]}, "4")
+    before_tool(other)
+    assert other.cancel_tool is False and counts["tool_errors"] == 1   # the refusal is not a failure
+
+
+def test_lookups_that_keep_failing_are_stopped():
+    counts, before_tool, after_tool, _ = app.limit_hooks()
+    for n in range(valves.MAX_TOOL_ERRORS):
+        event = call("search_passages", {"query": str(n)}, str(n))
+        before_tool(event)
+        assert event.cancel_tool is False
+        after_tool(came_back(event, status="error", content=[]))
+    event = call("search_entities", {"query": "x"}, "x")
+    before_tool(event)
+    assert event.cancel_tool == loop_guard.FAILING and counts["tool_errors"] == valves.MAX_TOOL_ERRORS
+
+
+def test_a_result_that_is_not_ours_is_not_a_failure():
+    assert not app._failed(None) and not app._failed({"content": [{"text": "cut to len"}]}) and not app._failed({"content": []})
+    after_tool = app.limit_hooks()[2]
+    after_tool(SimpleNamespace(tool_use={"name": "GroundedAnswer"}, result=None))
 
 
 def test_question_limits():
@@ -184,7 +251,7 @@ def test_question_limits():
 
 
 def test_tool_and_model_budgets():
-    counts, before_tool, before_model = app.limit_hooks()
+    counts, before_tool, _, before_model = app.limit_hooks()
     tool_ev, model_ev = SimpleNamespace(cancel_tool=False, tool_use={"name": "read_passages"}), SimpleNamespace(cancel=False)
     for _ in range(valves.MAX_TOOL_CALLS):
         before_tool(tool_ev)
@@ -197,7 +264,7 @@ def test_tool_and_model_budgets():
 
 
 def test_searches_run_out_before_the_tools_and_reads_still_run():
-    counts, before_tool, _ = app.limit_hooks()
+    counts, before_tool, *_ = app.limit_hooks()
     search = SimpleNamespace(cancel_tool=False, tool_use={"name": "search_passages"})
     for _ in range(valves.MAX_SEARCHES):
         before_tool(search)
@@ -211,7 +278,7 @@ def test_searches_run_out_before_the_tools_and_reads_still_run():
 
 
 def test_the_structured_answer_is_never_counted_or_refused():
-    counts, before_tool, _ = app.limit_hooks()
+    counts, before_tool, *_ = app.limit_hooks()
     read = SimpleNamespace(cancel_tool=False, tool_use={"name": "read_passages"})
     for _ in range(valves.MAX_TOOL_CALLS + 1):
         before_tool(read)
@@ -225,7 +292,7 @@ def test_the_structured_answer_is_never_counted_or_refused():
 
 
 def test_the_last_model_calls_are_kept_for_the_answer():
-    counts, before_tool, before_model = app.limit_hooks()
+    counts, before_tool, _, before_model = app.limit_hooks()
     model_ev = SimpleNamespace(cancel=False)
     for _ in range(valves.MAX_MODEL_CALLS - valves.RESERVED_MODEL_CALLS):
         before_model(model_ev)
@@ -241,7 +308,7 @@ def test_the_last_model_calls_are_kept_for_the_answer():
 
 def test_limits_attach_to_a_strands_agent():
     strands = pytest.importorskip("strands")
-    assert app.add_limits(strands.Agent(callback_handler=None)) == {"tool_calls": 0, "model_calls": 0, "searches": 0, "tools_refused": 0}
+    assert app.add_limits(strands.Agent(callback_handler=None)) == {"tool_calls": 0, "model_calls": 0, "searches": 0, "tools_refused": 0, "tool_errors": 0}
     from knowledge_store.answering.slices import workbench
     rec = workbench.Recorder()
     app.add_limits(strands.Agent(callback_handler=None), rec)

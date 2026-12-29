@@ -26,16 +26,18 @@ from knowledge_store.evaluation.domain.sets import Question
 
 class InProcessAnswerer:
     """toolset "all" is the agent as deployed; "passages" answers from passage search alone, the arm
-    the graph is compared against."""
+    the graph is compared against. pace is where the answers sit between speed and accuracy; None is
+    the environment's."""
 
-    def __init__(self, lake_uri: str, collection: str, model_id: str | None, toolset: str = "all"):
+    def __init__(self, lake_uri: str, collection: str, model_id: str | None, toolset: str = "all", pace: str | None = None):
         from knowledge_store.platform_services import store_from_uri
         self.root, self.collection, self.model_id, self.toolset = store_from_uri(lake_uri), collection, model_id, toolset
+        self.pace = pace
 
     def __call__(self, q: Question) -> dict:
         from knowledge_store.answering import answer_locally
         return answer_locally(self.root, self.collection, q.question, private=q.private, model_id=self.model_id,
-                              toolset=self.toolset)
+                              toolset=self.toolset, pace=self.pace)
 
 
 class FileAnswerer:

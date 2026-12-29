@@ -283,6 +283,8 @@ variable "valves" {
       max_tool_calls, max_searches, max_model_calls, max_output_tokens   per question, in the agent
       reserved_model_calls   model calls kept for the answer once the tools are refused
       grounding_repairs   times the agent is shown its failed citations and asked again
+      answer_pace         speed against accuracy: fast (one search, one model call), progressive (the fast
+                          answer, then the agent's in its place) or thorough (the agent alone)
       chat_concurrency    the chat API's reserved concurrency (-1 none, 0 turns the chat off)
   EOT
   type = object({
@@ -292,9 +294,14 @@ variable "valves" {
     reserved_model_calls = optional(number, 4)
     max_output_tokens    = optional(number, 8000)
     grounding_repairs    = optional(number, 1)
+    answer_pace          = optional(string, "thorough")
     chat_concurrency     = optional(number, 20)
   })
   default = {}
+  validation {
+    condition     = contains(["fast", "progressive", "thorough"], var.valves.answer_pace)
+    error_message = "valves.answer_pace is fast, progressive or thorough."
+  }
 }
 
 variable "budget" {

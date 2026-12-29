@@ -53,7 +53,7 @@ def test_a_run_answers_scores_and_writes_its_report(set_file, answers, tmp_path,
     assert "| Correct | 2 of 2" in printed and "written to" in printed
     run_dir = next(p for p in out.iterdir() if p.name.startswith("tiny-"))
     assert json.loads((run_dir / "results.json").read_text())["summary"]["all"]["correct"] == 2
-    assert answers[1].made == [(("lake", "missions", "m"), {"toolset": "all"})]
+    assert answers[1].made == [(("lake", "missions", "m"), {"toolset": "all", "pace": None})]
 
 
 def test_the_gate_keeps_a_first_baseline_and_fails_a_regression(set_file, answers, tmp_path, capsys):
@@ -167,7 +167,7 @@ def test_the_walk_arm_is_asked_for_in_process(set_file, answers, tmp_path):
     fake.made.clear()
     assert evaluate.main([set_file, "--lake", "l", "--model", "m", "--out", str(tmp_path / "w"), "--tools", "walk",
                           "--yes"]) == 0
-    assert fake.made[-1] == (("l", "missions", "m"), {"toolset": "walk"})
+    assert fake.made[-1] == (("l", "missions", "m"), {"toolset": "walk", "pace": None})
 
 
 def test_the_passages_arm_is_asked_for_in_process(set_file, answers, tmp_path):
@@ -175,4 +175,4 @@ def test_the_passages_arm_is_asked_for_in_process(set_file, answers, tmp_path):
     fake.made.clear()
     assert evaluate.main([set_file, "--lake", "l", "--model", "m", "--out", str(tmp_path / "e"), "--tools", "passages",
                           "--yes"]) == 0
-    assert fake.made[-1] == (("l", "missions", "m"), {"toolset": "passages"})
+    assert fake.made[-1] == (("l", "missions", "m"), {"toolset": "passages", "pace": None})

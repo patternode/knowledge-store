@@ -73,7 +73,7 @@ def in_process(monkeypatch, tmp_path):
         import knowledge_store.answering as answering
         seen = []
 
-        def answer_locally(root, collection, question, *, private, model_id, toolset="all"):
+        def answer_locally(root, collection, question, *, private, model_id, toolset="all", pace=None):
             seen.append((collection, question, private, model_id, toolset))
             if isinstance(final, Exception):
                 raise final
