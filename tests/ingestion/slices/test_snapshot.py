@@ -99,3 +99,9 @@ def test_empty_text_has_no_earlier_cut():
 def test_a_restore_note_has_a_limit(lake):
     with pytest.raises(ValueError):
         withdrawals.restore(lake, [next(iter(bronze_index(lake)))], by="kate", note="x" * 501)
+
+
+def test_without_the_setting_nothing_waits(tmp_path):
+    lake = LocalStore(tmp_path / "lake")
+    bring(lake, FILES)
+    assert snapshot.gate(lake) is None and snapshot.held(lake, {"any"}, {}) == set()

@@ -149,6 +149,15 @@ def test_the_embedded_passages_and_the_open_facts_leave_a_withdrawn_document_out
     assert [r["doc"] for r in open_fact_rows(lake)] == [other]
 
 
+def test_a_withdrawn_documents_new_terms_leave_the_candidate_register(root, lake):
+    from knowledge_store.ontology.slices.candidates import build_register
+    def documents():
+        return {e["doc_id"] for t in build_register(lake, "0.1.0")["terms"] for e in t["evidence"]}
+    d = sorted(documents())[0]
+    withdrawals.withdraw(lake, [d], by="kate", reason="wrong file")
+    assert d not in documents()
+
+
 def test_every_withdrawal_is_logged_with_who_and_why(lake):
     d = doc(lake)
     withdrawals.withdraw(lake, [d], by="kate", reason="superseded")
