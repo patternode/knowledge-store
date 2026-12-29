@@ -14,6 +14,14 @@
     knowledge-store ontology render <dir> <out>              the renditions a release of <dir> would ship
     knowledge-store candidates [--min-docs 2] [--propose]    the register, and a draft revision from it
     knowledge-store status
+    knowledge-store layers [--doc <id>]                      what each layer holds and what stopped, or one document through them
+    knowledge-store check                                    read back what gold holds and what is served (exit 1 when a check fails)
+    knowledge-store withdraw <id>... --reason "..."          stop using documents; bronze keeps them
+    knowledge-store restore <id>...
+    knowledge-store corpus status | approve --by <name>      what is waiting for approval (corpus_approval), and approve it
+    knowledge-store rerun <stage> <id>... [--yes]            run one stage again for chosen documents; without --yes, the plan only
+    knowledge-store remap-citations [--apply]                point stored facts at the passages silver holds now
+    knowledge-store cancel                                   ask the collection's running sweep to stop
 
 --lake is s3://bucket or a local directory; it defaults
 to $LAKE_URI. -c names the collection (default: default); knowledge-store collections lists
@@ -65,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("run")
     sub.add_parser("ingest")
     p = sub.add_parser("refine")
-    p.add_argument("--reparse", action="store_true")
+    p.add_argument("--reparse", action="store_true", help="parse again and move the stored facts' citations with the passages")
     p = sub.add_parser("extract")
     p.add_argument("--limit", type=int)
     p.add_argument("--workers", type=int, default=4)
@@ -111,6 +119,27 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min-docs", type=int, default=2)
     p.add_argument("--propose", action="store_true")
     sub.add_parser("status")
+    p = sub.add_parser("layers")
+    p.add_argument("--doc", help="a document id, or its first 12 or more characters")
+    sub.add_parser("check")
+    me = os.environ.get("USER") or os.environ.get("USERNAME") or ""
+    for name in ("withdraw", "restore"):
+        p = sub.add_parser(name)
+        p.add_argument("documents", nargs="+")
+        p.add_argument("--by", default=me)
+        p.add_argument("--reason", default="", help="required to withdraw; kept in the log")
+    c = sub.add_parser("corpus").add_subparsers(dest="ccmd", required=True)
+    c.add_parser("status")
+    p = c.add_parser("approve")
+    p.add_argument("--by", default=me)
+    p.add_argument("--note", default="")
+    p = sub.add_parser("rerun")
+    p.add_argument("stage", choices=["reparse", "extract", "retry_rejected", "reproject"])
+    p.add_argument("documents", nargs="*")
+    p.add_argument("--yes", action="store_true", help="run it; without this the plan is printed and nothing runs")
+    p = sub.add_parser("remap-citations")
+    p.add_argument("--apply", action="store_true")
+    sub.add_parser("cancel")
     sub.add_parser("collections")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -143,7 +172,10 @@ def main(argv: list[str] | None = None) -> int:
             out[s.name] = stats.as_dict()
         _print(out)
     elif args.cmd == "refine":
-        rows = refine.refine_all(lake, reparse=args.reparse, mapped=mapped_doc_ids(lake))
+        from knowledge_store.extraction.slices import remap_citations
+        from knowledge_store.ingestion.slices import snapshot
+        given = {"mapped": mapped_doc_ids(lake), "approved": snapshot.gate(lake)}
+        rows = remap_citations.reparse(lake, **given)[0] if args.reparse else refine.refine_all(lake, **given)
         _print({"refined": sum(r["status"] == "refined" for r in rows), "rows": rows[:50]})
     elif args.cmd == "extract":
         rows = extract.extract_all(lake, _client(), args.model, load_profile(lake), workers=args.workers,
@@ -219,6 +251,56 @@ def main(argv: list[str] | None = None) -> int:
                 for c in collections.ids(root)])
     elif args.cmd == "status":
         _print(json.loads(lake.get(layout.STATUS)) if lake.exists(layout.STATUS) else {"stage": "never_run"})
+    else:
+        return _govern(args, root, lake)
+    return 0
+
+
+def _govern(args, root, lake) -> int:
+    """The commands that show and steer what moves between the layers (docs/design/layers.md)."""
+    from knowledge_store.apps import checks, layers, rerun
+    from knowledge_store.apps import sweep as run
+    from knowledge_store.extraction.slices import remap_citations
+    from knowledge_store.ingestion.slices import snapshot
+    from knowledge_store.platform_services.slices import withdrawals
+    try:
+        if args.cmd == "layers":
+            _print(layers.document(lake, args.doc) if args.doc else layers.layers(lake))
+        elif args.cmd == "check":
+            found = checks.run(lake)
+            _print(found)
+            return 0 if found["ok"] else 1
+        elif args.cmd in ("withdraw", "restore"):
+            ids = [layers.find(lake, d) for d in args.documents]
+            if args.cmd == "restore":
+                done = withdrawals.restore(lake, ids, by=args.by, note=args.reason)
+            else:
+                tables = sorted(set(ids) & mapped_doc_ids(lake))
+                if tables:
+                    raise ValueError(f"{tables[0][:12]} is a mapped table: take it out of the ontology's mapping instead")
+                done = withdrawals.withdraw(lake, ids, by=args.by, reason=args.reason)
+            _print({"changed": done, "note": "the next run carries this to everything served"})
+        elif args.cmd == "corpus":
+            _print(snapshot.approve(lake, by=args.by, note=args.note) if args.ccmd == "approve"
+                   else {**snapshot.status(lake), "required": snapshot.required(lake), "changes": snapshot.changes(lake)["rows"]})
+        elif args.cmd == "rerun":
+            ids = [layers.find(lake, d) for d in args.documents]
+            if args.yes:
+                redo = rerun.request(lake, args.stage, ids)
+                _print(run.run(root, _client, args.model, [args.collection or "default"], redo=redo))
+            else:
+                _print(rerun.plan(lake, args.stage, ids))
+                print("\nNothing ran. Add --yes to run it.", file=sys.stderr)
+        elif args.cmd == "remap-citations":
+            p = remap_citations.plan(lake)
+            if args.apply:
+                remap_citations.apply(lake, p)
+            _print({**p.report(), "applied": args.apply})
+        elif args.cmd == "cancel":
+            _print({"asked": run.request_cancel(lake, args.by if hasattr(args, "by") else "")})
+    except ValueError as e:
+        print(f"knowledge-store: {e}", file=sys.stderr)
+        return 2
     return 0
 
 

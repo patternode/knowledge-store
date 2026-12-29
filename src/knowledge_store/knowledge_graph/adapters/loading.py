@@ -26,7 +26,7 @@ from knowledge_store.platform_services import layout
 from knowledge_store.extraction import data_base
 from knowledge_store.ontology import renditions
 from knowledge_store.ontology import versions
-from knowledge_store.platform_services import Store, get_json, put_json
+from knowledge_store.platform_services import Store, get_json, put_json, withdrawals
 
 log = logging.getLogger("load")
 
@@ -127,9 +127,10 @@ def _graphs(lake: Store, version: str, spec) -> dict[str, tuple[str, str]]:
     the active ontology's T-Box. Each gold file holds one document's graph at one version."""
     from rdflib import Dataset, Graph
     out = {}
+    gone = withdrawals.ids(lake)
     for v in versions.chain(lake, version):
         for key, etag in lake.objects(f"{layout.gold_prefix(v)}/graph/"):
-            if not key.endswith(".nq"):
+            if not key.endswith(".nq") or layout.doc_id_from_key(key) in gone:
                 continue
             ds = Dataset()
             ds.parse(data=lake.get(key).decode(), format="nquads")

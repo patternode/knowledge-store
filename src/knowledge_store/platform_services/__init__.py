@@ -14,6 +14,7 @@ _EXPORTS: dict[str, str] = {
     "Store": "ports",
     "collections": "@slices.collections",
     "decode_tool_input": "adapters.llm",
+    "get_if_present": "ports",
     "get_json": "ports",
     "layout": "@domain.layout",
     "ledger": "@adapters.ledger",
@@ -25,6 +26,7 @@ _EXPORTS: dict[str, str] = {
     "runtime_client": "adapters.llm",
     "strands_model": "adapters.llm",
     "store_from_uri": "adapters.store",
+    "withdrawals": "@slices.withdrawals",
 }
 
 __getattr__, __dir__ = lazy(__name__, _EXPORTS)

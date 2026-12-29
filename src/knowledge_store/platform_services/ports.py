@@ -31,6 +31,14 @@ def get_json(store: Store, key: str):
     return json.loads(store.get(key))
 
 
+def get_if_present(store: Store, key: str) -> bytes | None:
+    """The object's body, or None when there is none: one request on S3, where exists() then get() is two."""
+    read = getattr(store, "get_if_present", None)
+    if read is not None:
+        return read(key)
+    return store.get(key) if store.exists(key) else None
+
+
 class PrefixStore:
     """A view of another store under a key prefix: how each collection gets a lake of its own
     (collections/<id>/...) with the same layout, so no step needs to know collections exist.
@@ -49,6 +57,9 @@ class PrefixStore:
 
     def get(self, key):
         return self.inner.get(self._k(key))
+
+    def get_if_present(self, key):
+        return get_if_present(self.inner, self._k(key))
 
     def exists(self, key):
         return self.inner.exists(self._k(key))

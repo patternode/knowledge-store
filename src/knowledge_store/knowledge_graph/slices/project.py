@@ -32,8 +32,8 @@ from knowledge_store.extraction import data_base
 from knowledge_store.ontology import model
 from knowledge_store.ontology import versions
 from knowledge_store.ontology import KL
-from knowledge_store.platform_services import Store, put_json
-from knowledge_store.ingestion import load_doc, load_passages
+from knowledge_store.platform_services import Store, put_json, withdrawals
+from knowledge_store.ingestion import load_doc, load_passages, silver_doc_ids
 
 log = logging.getLogger("project")
 
@@ -52,9 +52,10 @@ def public_terms(lake: Store, version: str, docs: dict) -> dict:
     """(kind, normalised term) -> the names, definitions and documents of a candidate term seen
     in public documents only: what a public caller may see of a register entry."""
     out: dict[tuple, dict] = {}
+    gone = withdrawals.ids(lake)
     for key in lake.list(f"{layout.gold_prefix(version)}/candidates/"):
         doc_id = layout.doc_id_from_key(key)
-        if doc_scope(doc_id, docs, lake) != "public":
+        if doc_id in gone or doc_scope(doc_id, docs, lake) != "public":
             continue
         for line in lake.get(key).decode().splitlines():
             if not line.strip():
@@ -91,9 +92,10 @@ def project(lake: Store) -> dict | None:
     base = data_base(spec)
     ds = Dataset(default_union=True)
     doc_ids: set[str] = set()
+    gone = withdrawals.ids(lake)
     for v in chain:
         for key in lake.list(f"{layout.gold_prefix(v)}/graph/"):
-            if key.endswith(".nq"):
+            if key.endswith(".nq") and layout.doc_id_from_key(key) not in gone:
                 ds.parse(data=lake.get(key).decode(), format="nquads")
                 doc_ids.add(layout.doc_id_from_key(key))
     from knowledge_store.extraction import binding as structured_binding
@@ -270,13 +272,14 @@ def project(lake: Store) -> dict | None:
         "profile": profile.to_dict(), "version": version, "chain": chain, "history": history,
         "sources": [{"name": s.name, "type": s.type, "scope": s.scope} for s in load_sources(lake)],
         "counts": {"documents": len(docs), "entities": len(entities), "facts": sum(prop_counts.values()),
-                   "passages": len(passages), "silver_documents": sum(1 for _ in lake.list(layout.SILVER_DOCS + "/"))},
+                   "passages": len(passages), "silver_documents": len(silver_doc_ids(lake))},
         "candidates": [scoped_candidate(t, docs, lake, pterms) for t in reg["terms"][:60]],
         "public": {"counts": {"documents": sum(1 for d in docs.values() if d.get("scope") == "public"),
                               "entities": sum(1 for e in entities.values() if e["scope"] == "public"),
                               "facts": sum(pub_props.values()),
                               "passages": sum(1 for p in passages.values() if p.get("scope") == "public")}},
         "ontology_counts": private_ontology,
+        "withdrawn": withdrawals.digest(lake),   # the withdrawn set this was built without
         "built_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
     }
     for name, obj in (("summary", summary), ("ontology", ontology), ("entities", list(entities.values())),

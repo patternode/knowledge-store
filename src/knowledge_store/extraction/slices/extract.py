@@ -8,7 +8,9 @@ Which work a document needs depends on the active version's kind and on what gol
 
 A document is done at a version when gold/<version>/extractions/<doc>.json exists, whatever
 its status (extracted, rejected, not_selected), so a sweep never pays for the same document
-twice. --retry-rejected and --reselect redo those deliberately.
+twice. --retry-rejected and a rerun of chosen documents redo those deliberately. A document the model
+could not be asked about (no sign-in, no access, no connection, over the limit) is not judged: it gets no
+record, no further document starts, and the next sweep takes it.
 
 Delta selection is a heuristic, and the README says so: a document is selected when its
 candidates name a new term, when its passages contain a new term's label or synonym, or when
@@ -21,13 +23,17 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import threading
 import uuid
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from rdflib import RDF, RDFS, Dataset
 
+from knowledge_store.kernel.parallel import fan_out
 from knowledge_store.platform_services import layout
 from knowledge_store.platform_services import ledger
+from knowledge_store.platform_services import model_faults
 from knowledge_store.platform_services import Profile
 from knowledge_store.extraction.slices.extractor import ExtractionOutcome, Extractor, run_record
 from knowledge_store.extraction.domain.rdf import Iris, to_nquads
@@ -40,9 +46,39 @@ from knowledge_store.ingestion import load_doc, load_passages, silver_doc_ids
 log = logging.getLogger("extract")
 
 
+UNREACHABLE = ("credentials", "setup", "denied", "throttled", "network")   # a timeout may be the document's own doing
+
+
+class ModelUnavailable(RuntimeError):
+    """The model could not be asked, for a reason that is not the document. Its text is the fixed reason."""
+
+    def __init__(self, kind: str):
+        super().__init__(model_faults.REASONS[kind])
+        self.kind = kind
+
+
 def _done(lake: Store, version: str, doc_id: str) -> dict | None:
     key = layout.extraction_key(version, doc_id)
     return json.loads(lake.get(key)) if lake.exists(key) else None
+
+
+def _usage(prior: dict | None) -> dict:
+    """The tokens a full extraction used. A delta read only the new terms, so it says little about a whole one."""
+    if not prior or prior.get("status") != "extracted" or prior.get("delta"):
+        return {}
+    u = prior.get("usage") or {}
+    return {k: u.get(k) or 0 for k in ("inputTokens", "outputTokens")} if u else {}
+
+
+def own_usage(lake: Store, chain: list[str], doc_id: str) -> dict:
+    """The tokens this document's own last full extraction used, or {} when it has had none."""
+    return next((u for v in chain if (u := _usage(_done(lake, v, doc_id)))), {})
+
+
+def average_usage(lake: Store, version: str, doc_ids: list[str]) -> dict:
+    """The mean tokens of the full extractions at the version."""
+    found = [u for u in fan_out(lambda d: _usage(_done(lake, version, d)), doc_ids) if u]
+    return {k: round(sum(u[k] for u in found) / len(found)) for k in found[0]} if found else {}
 
 
 def held_at(lake: Store, chain: list[str], doc_id: str) -> list[str]:
@@ -98,14 +134,21 @@ def extract_one(lake: Store, extractor: Extractor, version: str, doc_id: str, ru
         try:
             out: ExtractionOutcome = extractor.extract(doc, passages, run, known=known)
         except Exception as e:
+            kind = model_faults.kind(e)
+            if kind in UNREACHABLE:
+                raise ModelUnavailable(kind) from e
             row = {"doc_id": doc_id, "status": "rejected", "error": repr(e)[:1000], "run_id": run["run_id"]}
             put_json(lake, layout.rejected_key(version, doc_id), row)
-            put_json(lake, layout.extraction_key(version, doc_id), row)
+            if not lake.exists(layout.graph_key(version, doc_id)):   # a redo that fails leaves the facts it had
+                put_json(lake, layout.extraction_key(version, doc_id), row)
             return row
     lake.put(layout.graph_key(version, doc_id), to_nquads(out.graph, ids.graph(version, doc_id)), "application/n-quads")
     if out.candidates:
         lake.put(layout.candidates_key(version, doc_id),
                  "\n".join(json.dumps(c) for c in out.candidates).encode(), "application/x-ndjson")
+    else:
+        lake.delete(layout.candidates_key(version, doc_id))
+    lake.delete(layout.rejected_key(version, doc_id))   # an earlier attempt's
     counts = {k: len(out.result.get(k) or []) for k in ("entities", "attributes", "relations")}
     row = {"doc_id": doc_id, "status": "extracted", "run": run, "repairs": out.repairs, "dropped": out.dropped,
            "usage": out.usage, "counts": counts, "candidates": len(out.candidates), "delta": bool(known is not None),
@@ -116,7 +159,13 @@ def extract_one(lake: Store, extractor: Extractor, version: str, doc_id: str, ru
 
 def extract_all(lake: Store, client, model_id: str, profile: Profile, *, workers: int = 4,
                 limit: int | None = None, retry_rejected: bool = False, all_delta: bool = False,
-                run_id: str | None = None) -> list[dict]:
+                run_id: str | None = None, doc_ids: Collection[str] | None = None, redo: bool = False,
+                should_stop=None) -> list[dict]:
+    """Extract each silver document with no record at the active version. doc_ids limits the run to those
+    documents, and redo extracts each of them again in full whatever its record says. should_stop, once
+    true, keeps documents not yet started from starting."""
+    if redo and doc_ids is None:
+        raise ValueError("a redo names its documents")
     version = versions.active_version(lake)
     if not version:
         log.info("no active ontology: nothing to extract (run discovery, curate and publish a version)")
@@ -136,7 +185,10 @@ def extract_all(lake: Store, client, model_id: str, profile: Profile, *, workers
     todo: list[tuple[str, dict | None, dict]] = []
     rows: list[dict] = []
     for doc_id in silver_doc_ids(lake):
-        if doc_id in mapped:
+        if doc_id in mapped or (doc_ids is not None and doc_id not in doc_ids):
+            continue
+        if redo:
+            todo.append((doc_id, None, {**run_record(run_id, model_id, version), "selected": "redo"}))
             continue
         prior = _done(lake, version, doc_id)
         if prior and not (retry_rejected and prior["status"] == "rejected"):
@@ -160,11 +212,28 @@ def extract_all(lake: Store, client, model_id: str, profile: Profile, *, workers
         if limit is not None and len(todo) >= limit:
             break
     log.info("extract %s at %s (%s): %d documents to extract", run_id, version, m["kind"], len(todo))
+    down, unavailable = threading.Event(), None
+
+    def start(doc_id: str, known: dict | None, run: dict) -> dict | None:
+        if down.is_set() or (should_stop and should_stop()):
+            return None
+        try:
+            return extract_one(lake, delta if known is not None else full, version, doc_id, run, known)
+        except ModelUnavailable:
+            down.set()
+            raise
+
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futs = [pool.submit(extract_one, lake, delta if known is not None else full, version, doc_id, run, known)
-                for doc_id, known, run in todo]
+        futs = [pool.submit(start, *t) for t in todo]
         for f in as_completed(futs):
-            row = f.result()
-            rows.append(row)
-            log.info("%s %s", row["doc_id"][:12], row["status"])
+            try:
+                row = f.result()
+            except ModelUnavailable as e:
+                unavailable = unavailable or e
+                continue
+            if row is not None:
+                rows.append(row)
+                log.info("%s %s", row["doc_id"][:12], row["status"])
+    if unavailable:   # raised once those in progress have finished and written what they found
+        raise unavailable
     return rows

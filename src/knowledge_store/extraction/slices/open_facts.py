@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from knowledge_store.ingestion import load_doc, load_passages, silver_doc_ids
 from knowledge_store.extraction.slices.extractor import THROTTLE_ATTEMPTS, USAGE_KEYS, render_passages
-from knowledge_store.platform_services import Store, layout, put_json
+from knowledge_store.platform_services import Store, layout, put_json, withdrawals
 
 log = logging.getLogger("open_facts")
 
@@ -67,10 +67,11 @@ def load_open_facts(lake: Store, doc_id: str) -> dict | None:
 
 
 def open_fact_rows(lake: Store) -> list[dict]:
-    """Every document's facts as rows: s, p, o, pid (the passage), doc, grounded."""
+    """Every document's facts, but a withdrawn one's, as rows: s, p, o, pid (the passage), doc, grounded."""
     rows = []
+    gone = withdrawals.ids(lake)
     for key in lake.list(layout.SILVER_FACTS + "/"):
-        if key.endswith(".json"):
+        if key.endswith(".json") and layout.doc_id_from_key(key) not in gone:
             held = json.loads(lake.get(key))
             rows.extend({**f, "doc": held["doc_id"]} for f in held.get("facts", []))
     return rows

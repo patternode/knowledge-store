@@ -67,7 +67,7 @@ from knowledge_store.access.domain.claims import private_reader, subject
 from knowledge_store.answering import valves
 from knowledge_store.platform_services import load_profile, model_faults
 from knowledge_store.knowledge_graph import traverse
-from knowledge_store.platform_services import S3Store, put_json, store_from_uri
+from knowledge_store.platform_services import S3Store, put_json, store_from_uri, withdrawals
 from knowledge_store.answering import agent_client
 from knowledge_store.answering import fallback_chat as chat
 from knowledge_store.knowledge_graph import index
@@ -169,7 +169,7 @@ def document_link(lk, doc_id: str, private: bool) -> dict | None:
     """Where a person can open a source document: its own URL when it came from the web, else a
     short-lived link to the copy in the lake. None if there is no such document in their scope."""
     from knowledge_store.ingestion import load_doc
-    if not doc_id or "/" in doc_id or not lk.exists(layout.doc_key(doc_id)):
+    if not doc_id or "/" in doc_id or not lk.exists(layout.doc_key(doc_id)) or doc_id in withdrawals.ids(lk):
         return None
     doc = load_doc(lk, doc_id)
     if not (private or doc.get("scope", "public") == "public"):

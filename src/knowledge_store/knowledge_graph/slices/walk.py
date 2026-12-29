@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from knowledge_store.extraction import open_fact_rows
 from knowledge_store.knowledge_graph.domain import walk as graph
 from knowledge_store.knowledge_graph.slices.embed import read_vectors
-from knowledge_store.platform_services import layout
+from knowledge_store.platform_services import layout, withdrawals
 
 BATCH = 16
 EMBED_ATTEMPTS = 6         # a batch is retried on any error, with backoff: Titan returns transient model errors
@@ -187,7 +187,8 @@ def load_walk(lake) -> dict:
         g = json.loads(lake.get(layout.WALK_GRAPH))
         rows = [json.loads(line) for line in lake.get(layout.WALK_VECTORS).decode().splitlines() if line.strip()]
         facts = [r for r in rows[1:] if r.get("kind") == "fact"]
-        passages = {r["id"]: r for r in read_vectors(lake)[1]}
+        gone = withdrawals.ids(lake)   # a passage with no row here is never a seed or an answer
+        passages = {r["id"]: r for r in read_vectors(lake)[1] if r["doc"] not in gone}
         hit = _cache[key] = (time.monotonic(), {"graph": g, "facts": facts, "passages": passages})
     return hit[1]
 

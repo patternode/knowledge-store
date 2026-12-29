@@ -82,10 +82,10 @@ def test_a_failing_collection_is_recorded_and_the_others_go_on(root, monkeypatch
     bad, good = collection(root, "a", mode="curated"), collection(root, "b", mode="curated")
     real = sweep.sweep_once
 
-    def flaky(lake, *a):
+    def flaky(lake, *a, **kw):
         if lake.prefix.endswith("/a/"):
             raise RuntimeError("disk full")
-        return real(lake, *a)
+        return real(lake, *a, **kw)
     monkeypatch.setattr(sweep, "sweep_once", flaky)
     out = sweep.run(root, FakeClient, "fake")
     assert "disk full" in out["a"][0]["failed"] and status(bad)["stage"] == "failed"

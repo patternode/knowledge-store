@@ -26,6 +26,9 @@
     config/sources.json, config/profile.json, config/settings.json   written by Terraform from tfvars
     gold/sparql.json, gold/kb.json          what the SPARQL store and the Knowledge Base hold
     portal/status.json                      pipeline stage and counts, for the portal before any ontology exists
+    corpus/snapshots/<id>.json              an approval of the corpus: its sources and documents at that time
+    withdrawn/<doc_id>.json                 a withdrawal: the document is left out of extraction, serving and search; bronze keeps it
+    withdrawn/_log/<time>-<action>-<doc>.json   every withdrawal and restore, kept after a restore removes the record
     locks/pipeline.json                     the one-at-a-time pipeline lock
     manifests/<job>/<run_id>.jsonl          one row per item a run touched
     usage/ledger/...                        model call ledger (ledger.py)
@@ -67,7 +70,10 @@ SPARQL_POINTER = "gold/sparql.json"        # what the SPARQL store (Neptune) hol
 PASSAGES_POINTER = "gold/kb.json"          # what the Knowledge Base data source holds of it
 KB_PASSAGES = "kb/passages"                # kb/passages/<collection>/<passage id>.txt (+ .metadata.json),
                                            # at the lake's root: the Knowledge Base's one data source
-PIPELINE_LOCK = "locks/pipeline.json"
+CORPUS_SNAPSHOTS = "corpus/snapshots"
+WITHDRAWN = "withdrawn"
+PIPELINE_LOCK = "locks/pipeline.json"   # one in each collection; a release before 0.10 took one for the whole lake
+PIPELINE_CANCEL = "locks/cancel.json"   # a request that the run holding the lock stop; it names that run's owner
 MANIFESTS = "manifests"
 
 

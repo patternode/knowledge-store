@@ -99,6 +99,13 @@ def chunk_text(text: str, doc_id: str, target: int = TARGET_CHARS, max_chars: in
     return [p for p in passages if p.text]
 
 
+def recuts(text: str, doc_id: str, parser: str) -> list[Passage]:
+    """Every passage a chunker here has cut from this text: how a passage id from an earlier cut is found again."""
+    if not text.strip():
+        return []
+    return [*chunk_text(text, doc_id), *chunk_document(text, doc_id, parser=parser)]
+
+
 def chunk_document(text: str, doc_id: str, *, parser: str,
                    target: int = TARGET_CHARS, max_chars: int = MAX_CHARS) -> list[Passage]:
     """Pack passages for one parsed document.

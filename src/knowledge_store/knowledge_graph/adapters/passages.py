@@ -20,7 +20,7 @@ import time
 
 from knowledge_store.knowledge_graph.adapters.embeddings import embedder_from_env
 from knowledge_store.knowledge_graph.slices.embed import read_vectors
-from knowledge_store.platform_services import layout
+from knowledge_store.platform_services import layout, withdrawals
 
 VECTORS_CACHE_S = 60
 _vectors: dict = {}
@@ -54,9 +54,9 @@ def kb_search(cid: str, query: str, *, private: bool, limit: int = 6, client=Non
 
 def from_silver(lake, ids: list[str], *, private: bool) -> list[dict]:
     """Passages by id from the silver layer, in the caller's scope."""
-    from knowledge_store.ingestion import load_doc, load_passages
+    from knowledge_store.ingestion import load_doc, load_passages, silver_doc_ids
     prefixes = {i[:PASSAGE_ID_PREFIX] for i in ids}
-    docs = [layout.doc_id_from_key(k) for k in lake.list(layout.SILVER_DOCS + "/") if k.endswith(".json")]
+    docs = silver_doc_ids(lake)   # not a withdrawn document's
     want, out = set(ids), []
     for d in docs:
         if d[:PASSAGE_ID_PREFIX] not in prefixes:
@@ -122,7 +122,8 @@ def vectors_of(lake) -> list[dict]:
     key = _lake_key(lake)
     hit = _vectors.get(key)
     if hit is None or time.monotonic() - hit[0] > VECTORS_CACHE_S:
-        hit = _vectors[key] = (time.monotonic(), read_vectors(lake)[1])
+        gone = withdrawals.ids(lake)
+        hit = _vectors[key] = (time.monotonic(), [r for r in read_vectors(lake)[1] if r["doc"] not in gone])
     return hit[1]
 
 

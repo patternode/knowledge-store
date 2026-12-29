@@ -25,7 +25,7 @@ from collections import defaultdict
 
 from knowledge_store.platform_services import layout
 from knowledge_store.platform_services import Profile
-from knowledge_store.platform_services import Store, put_json
+from knowledge_store.platform_services import Store, put_json, withdrawals
 from knowledge_store.ontology.slices import discover
 from knowledge_store.ontology.domain import model
 from knowledge_store.ontology.domain.model import normalise
@@ -39,8 +39,11 @@ def build_register(lake: Store, version: str) -> dict:
     spec, _ = versions.load_version(lake, version)
     idx = spec.synonym_index
     terms: dict[tuple[str, str], dict] = {}
+    gone = withdrawals.ids(lake)
     for key in lake.list(f"{layout.gold_prefix(version)}/candidates/"):
         doc_id = layout.doc_id_from_key(key)
+        if doc_id in gone:
+            continue
         for line in lake.get(key).decode().splitlines():
             if not line.strip():
                 continue
