@@ -21,6 +21,8 @@
     knowledge-store corpus status | approve --by <name>      what is waiting for approval (corpus_approval), and approve it
     knowledge-store rerun <stage> <id>... [--yes]            run one stage again for chosen documents; without --yes, the plan only
     knowledge-store remap-citations [--apply]                point stored facts at the passages silver holds now
+    knowledge-store link-gaps                                documents that others link to and the collection does not hold
+    knowledge-store describe-documents [--apply]             read front matter and links again, without cutting passages again
     knowledge-store cancel                                   ask the collection's running sweep to stop
 
 --lake is s3://bucket or a local directory; it defaults
@@ -140,6 +142,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("remap-citations")
     p.add_argument("--apply", action="store_true")
     sub.add_parser("cancel")
+    sub.add_parser("link-gaps")
+    p = sub.add_parser("describe-documents")
+    p.add_argument("--apply", action="store_true")
     sub.add_parser("collections")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -297,7 +302,13 @@ def _govern(args, root, lake) -> int:
                 remap_citations.apply(lake, p)
             _print({**p.report(), "applied": args.apply})
         elif args.cmd == "cancel":
-            _print({"asked": run.request_cancel(lake, args.by if hasattr(args, "by") else "")})
+            _print({"asked": run.request_cancel(lake)})
+        elif args.cmd == "link-gaps":
+            from knowledge_store.ingestion.slices.link_gaps import link_gaps
+            _print(link_gaps(lake))
+        elif args.cmd == "describe-documents":
+            from knowledge_store.ingestion.slices.refine import describe_documents
+            _print(describe_documents(lake, apply=args.apply))
     except ValueError as e:
         print(f"knowledge-store: {e}", file=sys.stderr)
         return 2

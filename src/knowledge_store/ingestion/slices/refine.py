@@ -19,8 +19,9 @@ import logging
 from knowledge_store.platform_services import layout
 from knowledge_store.ingestion.domain.parsing import UnsupportedFormat, parse
 from knowledge_store.ingestion.domain.chunk import Passage
+from knowledge_store.ingestion.domain.reading import Reading, stated
 from knowledge_store.ingestion.domain.steps import silver_body
-from knowledge_store.platform_services import Store, put_json, withdrawals
+from knowledge_store.platform_services import Store, get_if_present, put_json, withdrawals
 from knowledge_store.ingestion.slices.ingest import bronze_objects
 
 log = logging.getLogger("refine")
@@ -28,29 +29,36 @@ log = logging.getLogger("refine")
 MIN_TEXT_CHARS = 40
 
 
-def refine_one(lake: Store, meta: dict) -> dict:
+def reading_of(lake: Store) -> Reading:
+    """How the collection's settings say its documents are read."""
+    return Reading.of(json.loads(get_if_present(lake, layout.CONFIG_SETTINGS) or b"{}").get("documents"))
+
+
+def refine_one(lake: Store, meta: dict, reading: Reading = Reading()) -> dict:
     doc_id = meta["doc_id"]
     data = lake.get(meta["content_key"])
     try:
-        res = parse(data, meta["ext"], meta.get("content_type"))
+        res = parse(data, meta["ext"], meta.get("content_type"), structure=reading.structured)
     except UnsupportedFormat as e:
         return {"doc_id": doc_id, "status": "unsupported", "reason": str(e)}
     except Exception as e:  # a malformed file is recorded, not fatal
         return {"doc_id": doc_id, "status": "parse_failed", "reason": repr(e)[:500]}
-    body = silver_body(res, doc_id)
+    body = silver_body(res, doc_id, structure=reading.structured)
     if len(body.text.strip()) < MIN_TEXT_CHARS:
         return {"doc_id": doc_id, "status": "empty", "reason": f"under {MIN_TEXT_CHARS} characters of text"}
     lake.put(layout.passages_key(doc_id),
              "\n".join(json.dumps(p.to_dict()) for p in body.passages).encode(), "application/x-ndjson")
-    meta_out = {**meta.get("metadata", {}), **res.metadata}
+    said, checks = stated(res.text, reading)
+    meta_out = {**meta.get("metadata", {}), **res.metadata, **said}
     if body.rules:
         meta_out["conform"] = [dict(rule) for rule in body.rules]
     doc = {
-        "doc_id": doc_id, "title": body.title or meta.get("name"), "source": meta["source"],
+        "doc_id": doc_id, "title": (said.get("front_matter") or {}).get("title") or body.title or meta.get("name"), "source": meta["source"],
         "scope": meta.get("scope", "public"), "source_uri": meta.get("source_uri"),
         "name": meta.get("name"), "metadata": meta_out,
         "parser": res.parser, "conformer": body.conformer, "chunker": body.chunker,
         "chars": len(body.text), "passages": len(body.passages), "text": body.text,
+        **({"checks": checks} if checks else {}),
     }
     put_json(lake, layout.doc_key(doc_id), doc)  # written last: its presence marks the document refined
     return {"doc_id": doc_id, "status": "refined", "passages": len(body.passages)}
@@ -86,6 +94,7 @@ def refine_all(lake: Store, *, reparse: bool = False, limit: int | None = None,
     the run to those documents. approved is the corpus as approved, when the collection requires it: a
     document it does not cover stays in bronze. should_stop, once true, ends the pass before the next
     document; what was parsed stays."""
+    reading = reading_of(lake)   # a setting that cannot be read fails before any document is touched
     mapped = set(mapped)
     objects = bronze_objects(lake)
     rescoped = rescope_documents(lake, objects, approved) if lake.exists(layout.RESCOPE) else []
@@ -108,7 +117,7 @@ def refine_all(lake: Store, *, reparse: bool = False, limit: int | None = None,
             continue
         if not admits(approved, doc_id, meta.get("scope", "public")):
             continue
-        row = refine_one(lake, meta)
+        row = refine_one(lake, meta, reading)
         rows.append(row)
         if row["status"] == "refined":
             if reparse:
@@ -117,6 +126,42 @@ def refine_all(lake: Store, *, reparse: bool = False, limit: int | None = None,
             put_json(lake, layout.skipped_key(doc_id), row)
             log.info("%s: %s (%s)", doc_id[:12], row["status"], row.get("reason"))
     return rescoped + rows
+
+
+def describe_documents(lake: Store, *, apply: bool = False) -> list[dict]:
+    """Bring what refined documents say about themselves (domain/reading.py) up to the collection's settings, from
+    their bronze files. Passages, titles' embeddings and facts stay as they are, as only the title, metadata and
+    checks can change. A document whose file now reads as other text is reported and left for a reparse.
+    Without apply nothing is written. A row's status is described (would_describe without apply), unchanged,
+    text_differs, no_bronze or parse_failed."""
+    reading, bronze, rows = reading_of(lake), bronze_objects(lake), []
+    for doc_id in silver_doc_ids(lake):
+        doc, meta = load_doc(lake, doc_id), bronze.get(doc_id)
+        if meta is None:
+            rows.append({"doc_id": doc_id, "status": "no_bronze"})
+            continue
+        try:
+            res = parse(lake.get(meta["content_key"]), meta["ext"], meta.get("content_type"),
+                        structure=doc.get("parser") == "html@2")
+            body = silver_body(res, doc_id)
+        except Exception as e:  # one bad file never stops the pass
+            rows.append({"doc_id": doc_id, "status": "parse_failed", "reason": repr(e)[:300]})
+            continue
+        if body.text != doc.get("text"):
+            rows.append({"doc_id": doc_id, "status": "text_differs"})
+            continue
+        said, checks = stated(res.text, reading)
+        kept = {k: v for k, v in (doc.get("metadata") or {}).items() if k not in ("front_matter", "links")}
+        new = {k: v for k, v in doc.items() if k != "checks"} | {
+            "title": (said.get("front_matter") or {}).get("title") or body.title or doc.get("name"),
+            "metadata": {**kept, **said}, **({"checks": checks} if checks else {})}
+        if new == doc:
+            rows.append({"doc_id": doc_id, "status": "unchanged", "checks": checks})
+            continue
+        if apply:
+            put_json(lake, layout.doc_key(doc_id), new)
+        rows.append({"doc_id": doc_id, "status": "described" if apply else "would_describe", "checks": checks})
+    return rows
 
 
 def silver_doc_ids(lake: Store) -> list[str]:

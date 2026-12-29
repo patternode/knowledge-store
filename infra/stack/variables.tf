@@ -60,6 +60,11 @@ variable "collections" {
                      files is unchanged. Upload the mapped CSVs with the documents.
       governance     what waits for a person. corpus_approval: off (the default) or required, when
                      a new or changed document waits in bronze until someone approves the corpus.
+      documents      how documents are read. splitting: standard (the default) or structure, which
+                     keeps tables whole and repeats headings. front_matter: keep the key: value
+                     block at the top of a text as metadata. id_field: the front matter key that
+                     holds a document's identifier. link_pattern: a regular expression with one
+                     group that picks that identifier out of a link's address.
   EOT
   type = map(object({
     profile = optional(object({
@@ -80,6 +85,12 @@ variable "collections" {
     governance = optional(object({
       corpus_approval = optional(string, "off")
     }), {})
+    documents = optional(object({
+      splitting    = optional(string, "standard")
+      front_matter = optional(bool, false)
+      id_field     = optional(string, "id")
+      link_pattern = optional(string)
+    }), {})
   }))
   default = { default = {} }
   validation {
@@ -93,6 +104,10 @@ variable "collections" {
   validation {
     condition     = alltrue([for k, v in var.collections : contains(["off", "required"], v.governance.corpus_approval)])
     error_message = "governance.corpus_approval is off or required."
+  }
+  validation {
+    condition     = alltrue([for k, v in var.collections : contains(["standard", "structure"], v.documents.splitting)])
+    error_message = "documents.splitting is standard or structure."
   }
 }
 

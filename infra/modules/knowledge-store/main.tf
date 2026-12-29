@@ -50,6 +50,7 @@ locals {
       discovery_review         = var.discovery.review
       extraction_workers       = var.extraction_workers
       corpus_approval          = c.governance.corpus_approval
+      documents                = c.documents
     }
   } }
 

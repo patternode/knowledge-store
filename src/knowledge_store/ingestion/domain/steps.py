@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from knowledge_store.ingestion.domain.chunk import (
     SECTION_CHUNKER, Passage, chunk_document, chunk_regions,
 )
+from knowledge_store.ingestion.domain.chunk_structure import STRUCTURE_CHUNKER, chunk_structure
 from knowledge_store.ingestion.domain.conform import CONFORMER_VERSION, conform
 from knowledge_store.ingestion.domain.conform.log import EXAMPLE_LIMIT
 from knowledge_store.ingestion.domain.parsing import ParseResult
@@ -28,10 +29,14 @@ class SilverBody:
     chunker: str
 
 
-def silver_body(parsed: ParseResult, doc_id: str) -> SilverBody:
+STRUCTURED_PARSERS = {"markdown@1", "html@2"}
+
+
+def silver_body(parsed: ParseResult, doc_id: str, *, structure: bool = False) -> SilverBody:
     """Conformed text and the passages cut from it. The title is conformed on its own.
 
-    A document with parts, such as a PDF page, is conformed and packed per part.
+    A document with parts, such as a PDF page, is conformed and packed per part. structure cuts
+    Markdown and HTML with chunk_structure.py; the other formats have no headings to follow.
     """
     title = conform(parsed.title).text if parsed.title else None
     parts = [part for part in parsed.parts if part and part.strip()]
@@ -42,9 +47,11 @@ def silver_body(parsed: ParseResult, doc_id: str) -> SilverBody:
         rules = _merge(item.rules for item in done)
         return SilverBody(text, title, rules, passages, CONFORMER_VERSION, SECTION_CHUNKER)
     conformed = conform(parsed.text)
-    passages = chunk_document(conformed.text, doc_id, parser=parsed.parser)
+    by_structure = structure and parsed.parser in STRUCTURED_PARSERS
+    passages = (chunk_structure(conformed.text, doc_id) if by_structure
+                else chunk_document(conformed.text, doc_id, parser=parsed.parser))
     return SilverBody(conformed.text, title, conformed.rules, passages,
-                      CONFORMER_VERSION, SECTION_CHUNKER)
+                      CONFORMER_VERSION, STRUCTURE_CHUNKER if by_structure else SECTION_CHUNKER)
 
 
 def _join(parts: list[str]) -> tuple[str, list[tuple[int, int]]]:

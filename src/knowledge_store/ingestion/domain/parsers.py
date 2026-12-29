@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from knowledge_store.ingestion.domain.delimited import table_text
+from knowledge_store.ingestion.domain.html_markdown import html_title_and_markdown
 from knowledge_store.ingestion.domain.html_text import html_title_and_text
 
 
@@ -72,6 +73,12 @@ def parse_html(data: bytes) -> ParseResult:
     return ParseResult(text, title or _first_line_title(text), "html@1")
 
 
+def parse_html_structure(data: bytes) -> ParseResult:
+    """HTML as Markdown: lists, links, emphasis and table headers survive, for splitting by structure."""
+    title, text = html_title_and_markdown(_decode(data))
+    return ParseResult(text, title or _first_line_title(text), "html@2")
+
+
 def parse_json(data: bytes) -> ParseResult:
     """JSON: every string value on its own line, labelled with its path, so a record
     reads as prose. A top-level "title" or "name" is the title."""
@@ -128,7 +135,8 @@ CONTENT_TYPES = {"text/plain": ".txt", "text/markdown": ".md", "text/html": ".ht
                  "text/tab-separated-values": ".tsv"}
 
 
-def parse(data: bytes, ext: str, content_type: str | None = None) -> ParseResult:
+def parse(data: bytes, ext: str, content_type: str | None = None, *, structure: bool = False) -> ParseResult:
+    """structure reads HTML as Markdown, which splitting by structure needs."""
     fn = PARSERS.get(ext.lower())
     if fn is None and content_type:
         fn = PARSERS.get(CONTENT_TYPES.get(content_type.split(";")[0].strip().lower(), ""))
@@ -137,4 +145,4 @@ def parse(data: bytes, ext: str, content_type: str | None = None) -> ParseResult
     cap = MAX_BYTES_BY_PARSER.get(fn, MAX_BYTES)
     if len(data) > cap:
         raise UnsupportedFormat(f"{len(data)} bytes is over the {cap // 2**20} MB limit for this format")
-    return fn(data)
+    return parse_html_structure(data) if structure and fn is parse_html else fn(data)

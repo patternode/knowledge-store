@@ -103,7 +103,8 @@ def recuts(text: str, doc_id: str, parser: str) -> list[Passage]:
     """Every passage a chunker here has cut from this text: how a passage id from an earlier cut is found again."""
     if not text.strip():
         return []
-    return [*chunk_text(text, doc_id), *chunk_document(text, doc_id, parser=parser)]
+    from knowledge_store.ingestion.domain.chunk_structure import chunk_structure   # it builds on this module
+    return [*chunk_text(text, doc_id), *chunk_document(text, doc_id, parser=parser), *chunk_structure(text, doc_id)]
 
 
 def chunk_document(text: str, doc_id: str, *, parser: str,
