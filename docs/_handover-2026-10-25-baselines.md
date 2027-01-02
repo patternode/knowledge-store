@@ -95,7 +95,7 @@ Costs of this stage: 13.46 (facts), about 1 (Titan), 14.23 (the arm) and about 1
 | Thing | Where |
 |---|---|
 | Passage arm code | knowledge-store `main` since pull request #117, released as v0.8.0 (the release pull request #116 is titled 0.7.1 but the tag is v0.8.0). `knowledge-store embed` writes `silver/vectors/passages.jsonl` with Titan Text Embeddings V2; `LocalVectorSearch` serves `search_passages`; `--tools passages` runs the agent with `search_passages` and `read_passages` only |
-| Lab pin | patternode-platform `deployments/knowledge-store/main.tf` `ref=v0.8.0`, pull request #589, merged into `develop`. The phase-two pull request (`agent.runtime = true`, after the master session confirms the v0.8.0 agent image is in ECR) is not opened yet. Dermot applies |
+| Lab pin | the deployment repository's `deployments/knowledge-store/main.tf` `ref=v0.8.0`, pull request #589, merged into `develop`. The phase-two pull request (`agent.runtime = true`, after the master session confirms the v0.8.0 agent image is in ECR) is not opened yet. Dermot applies |
 | The slice and the sets | `examples/enterprise-rag-bench/fetch.py` writes the 722 documents, `documents.jsonl` and the 490-question set into `examples/enterprise-rag-bench/data/` (gitignored). The 120-question sample is `sample-120-ids.json` beside the README: 90 lookup, 20 multi-hop, 5 list, 5 unanswerable, drawn with seed 42 |
 | Onyx baseline | `examples/enterprise-rag-bench/onyx/`: `launch.py` and `launch.json` start the host, `boot.sh` is its user data, `onyx_baseline.py` runs on it, `watch.py` follows it from here |
 | Reports | `examples/enterprise-rag-bench/results/2026-10-25/`: the Knowledge Store report on the 120 (`ks-passages-120.md`), the Onyx report on the 120 (`onyx-120.md`) and Onyx's answers (`onyx-answers-120.jsonl`; the fictitious `redwood.com` and `redwood.ai` addresses in some answers were changed to `example.com` for the prepublish check). The full `results.json` files stayed on the session VM |
@@ -170,7 +170,7 @@ Onyx runs on one EC2 host (m7i.2xlarge, 0.408 dollars an hour) in the labs accou
 
 In this order.
 
-1. The phase-two platform pull request: set `agent.runtime = true` in `deployments/knowledge-store/main.tf` once `master: patternode-platform` says the v0.8.0 agent image is in ECR. Then the master session promotes `deploy` and Dermot applies.
+1. The phase-two platform pull request: set `agent.runtime = true` in `deployments/knowledge-store/main.tf` once the deployment repository's master session says the v0.8.0 agent image is in ECR. Then the master session promotes `deploy` and Dermot applies.
 2. Multi-hop: largely done by the walk (above, pull request #122): 11 of 12 multi-document multi-hop questions pass against 8. What remains is completeness (0.65 against Onyx's 0.80): read the six partial answers against Onyx's. Then try, one at a time, returning a hit's neighbouring passages from related_passages, a wider limit, and the fused walk-plus-search ranking the sweep showed best.
 3. Done in pull request #119 (above): the stop rule. What remains of it is the four declines of answerable questions after eight searches, which the multi-hop work should absorb, since a wider first retrieval needs fewer searches.
 4. Cost. The walk arm spends 190,000 input tokens a question because the passages it reads are resent on every call. Prompt caching on the system prompt and the tool results, measured before and after, is now the biggest lever on cost.
@@ -185,5 +185,5 @@ In this order.
 - Do not name an employer, and do not raise employment consent.
 - Dermot manages keys. Give the command and stop. Do not copy a key to another host.
 - Only Dermot changes a guardrail. Do not put GIFS code in this repository.
-- Other sessions never merge, promote or deploy. Platform pull requests go to `master: patternode-platform`; knowledge-store merges are Dermot's.
+- Other sessions never merge, promote or deploy. Platform pull requests go to the deployment repository's master session; knowledge-store merges are Dermot's.
 - A hard budget is a hard budget: run a guard as a tracked job and stop before the cap.

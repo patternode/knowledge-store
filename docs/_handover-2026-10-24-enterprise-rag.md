@@ -10,11 +10,11 @@ Two repositories. Architecture decisions stay in patternode-architecture. This w
 | Repository | Checkout on this machine | Branch | Remote |
 |---|---|---|---|
 | patternode/knowledge-store | `/tmp/knowledge-store` | `cursor/conform-literals-9e3d` | Pushed on 24 October 2026 by the session that took this over. Pull request patternode/knowledge-store#111 into `main`. Base is `main` at `36f56d2` (`chore(main): release 0.5.0`). |
-| patternode/patternode-platform | `/workspace` | `cursor/enterprise-rag-bench-9e3d` | Already on origin. Pull request [patternode/patternode-platform#579](https://github.com/patternode/patternode-platform/pull/579) into `develop`. |
+| The deployment repository | `/workspace` | `cursor/enterprise-rag-bench-9e3d` | Already on origin. Pull request 579 in the deployment repository into `develop`. |
 
-The knowledge-store commits were mirrored as branches on patternode-platform so they were not stuck on this machine. They are the knowledge-store tree, not platform code. Do not open a pull request from either mirror into `develop`. The conformer mirror has been pushed back to knowledge-store and is in the pull request above; the mirror branch can be deleted once that pull request merges.
+The knowledge-store commits were mirrored as branches on the deployment repository so they were not stuck on this machine. They are the knowledge-store tree, not platform code. Do not open a pull request from either mirror into `develop`. The conformer mirror has been pushed back to knowledge-store and is in the pull request above; the mirror branch can be deleted once that pull request merges.
 
-| Mirror branch on patternode-platform | Knowledge-store branch it carries |
+| Mirror branch on the deployment repository | Knowledge-store branch it carries |
 |---|---|
 | `cursor/ks-conform-literals-9e3d` | `cursor/conform-literals-9e3d` |
 | `cursor/ks-deepeval-grader-9e3d` | `cursor/deepeval-grader-9e3d` |
@@ -22,10 +22,10 @@ The knowledge-store commits were mirrored as branches on patternode-platform so 
 To put them back on knowledge-store, from a clone whose credentials can push there:
 
 ```bash
-git fetch https://github.com/patternode/patternode-platform.git \
+git fetch <the deployment repository> \
   cursor/ks-conform-literals-9e3d:cursor/conform-literals-9e3d
 git push origin cursor/conform-literals-9e3d
-git fetch https://github.com/patternode/patternode-platform.git \
+git fetch <the deployment repository> \
   cursor/ks-deepeval-grader-9e3d:cursor/deepeval-grader-9e3d
 git push origin cursor/deepeval-grader-9e3d
 ```
@@ -144,7 +144,7 @@ The 722-document check is `tests/ingestion/unit/test_conform_corpus.py`. It runs
 
 ## How the enterprise RAG ontology will be derived
 
-The collection is declared in patternode-platform `deployments/knowledge-store/main.tf`. Id `enterprise-rag`. `ontology_mode = "curated"`. No `ontology_dir`. Profile name Redwood Inference, the fictional company in EnterpriseRAG-Bench v1.0.0. Ontology base `https://example.org/knowledge-store/enterprise-rag/ontology#`.
+The collection is declared in the deployment repository's `deployments/knowledge-store/main.tf`. Id `enterprise-rag`. `ontology_mode = "curated"`. No `ontology_dir`. Profile name Redwood Inference, the fictional company in EnterpriseRAG-Bench v1.0.0. Ontology base `https://example.org/knowledge-store/enterprise-rag/ontology#`.
 
 That means the ontology is discovered from the documents, then published by a person. It is not a hand-authored file, and the sweep does not publish the draft itself. Missions is the opposite: it has `ontology_dir = "ontology/missions"` and the sweep publishes that file. Holmes has a profile and no ontology directory, same curated default as enterprise RAG.
 
@@ -245,7 +245,7 @@ On 24 October 2026 the session that took this over ran, from a fresh clone with 
 
 ## Platform pull request 579
 
-[patternode/patternode-platform#579](https://github.com/patternode/patternode-platform/pull/579), branch `cursor/enterprise-rag-bench-9e3d`, base `develop`.
+pull request 579 in the deployment repository, branch `cursor/enterprise-rag-bench-9e3d`, base `develop`.
 
 | Commit | When (NZDT) | What |
 |---|---|---|
@@ -265,9 +265,9 @@ The license of the corpus is MIT, Copyright (c) 2026 DanswerAI, Inc. The license
 
 In this order.
 
-1. Done on 24 October 2026: `cursor/conform-literals-9e3d` is pushed to patternode/knowledge-store and is pull request patternode/knowledge-store#111 into `main`. The earlier note here said `develop`; that repository's `AGENTS.md` retired `develop` ("open nothing into `develop`"), its CI and Release Please follow `main`, and it has no `develop` branch, so `main` is the base. Do not open `cursor/ks-conform-literals-9e3d` as a pull request into patternode-platform `develop`: that branch is the knowledge-store tree. Platform pull request 579 is already into `develop` and stays the corpus change. The title is the changelog line after a squash. `feat` bumps the minor version. Release Please writes `pyproject.toml`, `__version__`, `.release-please-manifest.json` and `CHANGELOG.md` from pulls that reach `main`. Do not edit those by hand. The description must cite a reason: an issue, a thread, an improvement, an ADR, or a line `No reference:` and why. There is no IMP, issue or ADR for this work yet. Use `No reference:` and say the user asked for literal conformance and a measures ontology to build the enterprise RAG ontology on. Fill `.github/pull_request_template.md`. Say that deployments need a release before any of this runs, and that the agent image changes only if answering code changed. The value-kinds work touches `table_query.py` and renditions. The measures work does not change the chat agent. The conformer changes what silver text extraction will see once the pipeline image is rebuilt.
+1. Done on 24 October 2026: `cursor/conform-literals-9e3d` is pushed to patternode/knowledge-store and is pull request patternode/knowledge-store#111 into `main`. The earlier note here said `develop`; that repository's `AGENTS.md` retired `develop` ("open nothing into `develop`"), its CI and Release Please follow `main`, and it has no `develop` branch, so `main` is the base. Do not open `cursor/ks-conform-literals-9e3d` as a pull request into the deployment repository's `develop`: that branch is the knowledge-store tree. Platform pull request 579 is already into `develop` and stays the corpus change. The title is the changelog line after a squash. `feat` bumps the minor version. Release Please writes `pyproject.toml`, `__version__`, `.release-please-manifest.json` and `CHANGELOG.md` from pulls that reach `main`. Do not edit those by hand. The description must cite a reason: an issue, a thread, an improvement, an ADR, or a line `No reference:` and why. There is no IMP, issue or ADR for this work yet. Use `No reference:` and say the user asked for literal conformance and a measures ontology to build the enterprise RAG ontology on. Fill `.github/pull_request_template.md`. Say that deployments need a release before any of this runs, and that the agent image changes only if answering code changed. The value-kinds work touches `table_query.py` and renditions. The measures work does not change the chat agent. The conformer changes what silver text extraction will see once the pipeline image is rebuilt.
 2. If the grader should ship, open that pull request into `main` as well. It is independent. Leave it until asked. Note that patternode/knowledge-store#110 (`cursor/deepeval-evaluation-framework-9469`, open into `main`) already proposes DeepEval as the evaluation framework with a runner and a model grader, so the grader branch may be superseded by it; compare before opening.
-3. Do not merge, promote or deploy. `master: patternode-platform` merges the platform pull request. Knowledge-store merges are that repository's own maintainers and Release Please. Tell the master session the platform pull request is ready only when CI is green. The ready note names the pull request, says what it changes, and says what shipping needs.
+3. Do not merge, promote or deploy. The deployment repository's master session merges the platform pull request. Knowledge-store merges are that repository's own maintainers and Release Please. Tell the master session the platform pull request is ready only when CI is green. The ready note names the pull request, says what it changes, and says what shipping needs.
 4. Release Please on knowledge-store follows `main`: merging the pull request adds it to the open release pull request, and merging that cuts the tag. The lab pin moves only after a release tag contains this work. Then, in platform, move `ref=v0.3.0` to that tag in a pull request into `develop`, promote `deploy`, and have Dermot apply. Until that apply, an upload tests `v0.3.0`.
 5. Only after the collection is on the applied revision, upload the 722 documents. Expect the first sweep to discover a draft and stop at `awaiting_curation`.
 6. If the applied image is still `v0.3.0`, the draft will not use the measures ontology. If the applied image contains this branch, the draft should use Metric, Quantity, Instant and Period as domain or range and should not redeclare them. Check the draft for that before publishing.
