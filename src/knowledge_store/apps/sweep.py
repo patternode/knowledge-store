@@ -45,9 +45,12 @@ from knowledge_store.ontology.slices import discover
 from knowledge_store.ontology.slices import provided
 from knowledge_store.ontology.slices import versions
 from knowledge_store.platform_services.ports import Store, put_json
+from knowledge_store.extraction.slices.bind_tables import bind
 from knowledge_store.extraction.slices.extract import extract_all
+from knowledge_store.extraction.slices.rescope import rescope_graphs
 from knowledge_store.ingestion.adapters.registry import ingest_source
 from knowledge_store.knowledge_graph.adapters.loading import load_documents, load_graph, load_sparql, sync_passages
+from knowledge_store.knowledge_graph.slices.embed import rescope_vectors
 from knowledge_store.knowledge_graph.slices.project import project
 from knowledge_store.ingestion.slices.refine import refine_all, silver_doc_ids
 
@@ -114,6 +117,32 @@ def _auto_publish(lake: Store, report: dict) -> None:
                          note=f"Provisional: published unreviewed from discovery draft {report['draft_id']}.")
 
 
+def _load(lake: Store, stats: dict) -> None:
+    for name, step in (("graph", load_graph), ("documents", load_documents), ("sparql", load_sparql),
+                       ("passages", sync_passages)):
+        try:
+            loaded = step(lake)
+            if loaded:
+                stats[name] = {"key": loaded["key"], **loaded["counts"]}
+        except Exception as e:  # the portal answers from memory until a load succeeds; the next sweep retries
+            log.exception("%s load failed", name)
+            stats[f"{name}_error"] = repr(e)[:300]
+
+
+def settle_scopes(lake: Store, stats: dict) -> None:
+    """Carry a change of scope from silver to everything served, before extraction: closing off content
+    must not wait for a model. layout.RESCOPE goes last, so an interrupted run does this again."""
+    if not lake.exists(layout.RESCOPE):
+        return
+    stats["rescoped"] = {"graphs": rescope_graphs(lake), "vectors": rescope_vectors(lake)}
+    version = versions.active_version(lake)
+    if version and lake.exists(layout.index_key(version, "summary")):
+        bind(lake)
+        project(lake)
+        _load(lake, stats)
+    lake.delete(layout.RESCOPE)
+
+
 def sweep_once(lake: Store, client_factory, model_id: str, cfg: dict) -> dict:
     stats: dict = {"ingest": {}, "refined": 0, "extracted": 0}
     for source in load_sources(lake):
@@ -127,6 +156,7 @@ def sweep_once(lake: Store, client_factory, model_id: str, cfg: dict) -> dict:
         stats["ontology"] = provided_now
     refined = refine_all(lake, mapped=mapped_doc_ids(lake))
     stats["refined"] = sum(1 for r in refined if r["status"] == "refined")
+    settle_scopes(lake, stats)
     profile = load_profile(lake)
     if not versions.active_version(lake):
         n = len(silver_doc_ids(lake))
@@ -150,20 +180,11 @@ def sweep_once(lake: Store, client_factory, model_id: str, cfg: dict) -> dict:
     rows = extract_all(lake, client_factory(), model_id, profile, workers=cfg["extraction_workers"])
     stats["extracted"] = sum(1 for r in rows if r["status"] == "extracted")
     stats["rejected"] = sum(1 for r in rows if r["status"] == "rejected")
-    from knowledge_store.extraction.slices.bind_tables import bind
     stats["bind"] = bind(lake)
     if rows or stats["bind"].get("written") or not lake.exists(layout.index_key(versions.active_version(lake), "summary")):
         candidates.build_register(lake, versions.active_version(lake))
         stats["projection"] = project(lake)
-    for name, step in (("graph", load_graph), ("documents", load_documents), ("sparql", load_sparql),
-                       ("passages", sync_passages)):
-        try:
-            loaded = step(lake)
-            if loaded:
-                stats[name] = {"key": loaded["key"], **loaded["counts"]}
-        except Exception as e:  # the portal answers from memory until a load succeeds; the next sweep retries
-            log.exception("%s load failed", name)
-            stats[f"{name}_error"] = repr(e)[:300]
+    _load(lake, stats)
     write_status(lake, "ready", {"last_run": stats})
     return stats
 

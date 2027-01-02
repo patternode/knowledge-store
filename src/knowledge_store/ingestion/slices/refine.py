@@ -56,14 +56,30 @@ def refine_one(lake: Store, meta: dict) -> dict:
     return {"doc_id": doc_id, "status": "refined", "passages": len(body.passages)}
 
 
+def rescope_documents(lake: Store, objects: dict[str, dict]) -> list[dict]:
+    """Give each refined document the scope its bronze object has now, without parsing it again."""
+    rows = []
+    for doc_id, meta in objects.items():
+        if not lake.exists(layout.doc_key(doc_id)):
+            continue
+        doc, scope = load_doc(lake, doc_id), meta.get("scope", "public")
+        if doc.get("scope", "public") != scope:
+            put_json(lake, layout.doc_key(doc_id), {**doc, "scope": scope})
+            rows.append({"doc_id": doc_id, "status": "rescoped", "scope": scope})
+    return rows
+
+
 def refine_all(lake: Store, *, reparse: bool = False, limit: int | None = None,
                mapped: Collection[str] = ()) -> list[dict]:
     """Parse every bronze object not yet refined. mapped names the documents a table mapping
     claims (Extraction's mapped_doc_ids): they are tables, not documents, and are skipped. The
-    caller supplies them, so Ingestion does not depend on Extraction."""
+    caller supplies them, so Ingestion does not depend on Extraction. While a change of scope is on
+    its way (layout.RESCOPE), the documents already refined take their new scope first."""
     mapped = set(mapped)
-    rows = []
-    for doc_id, meta in bronze_objects(lake).items():
+    objects = bronze_objects(lake)
+    rescoped = rescope_documents(lake, objects) if lake.exists(layout.RESCOPE) else []
+    rows: list[dict] = []
+    for doc_id, meta in objects.items():
         if limit is not None and len(rows) >= limit:
             break
         if doc_id in mapped:
@@ -79,7 +95,7 @@ def refine_all(lake: Store, *, reparse: bool = False, limit: int | None = None,
         if row["status"] != "refined":
             put_json(lake, layout.skipped_key(doc_id), row)
             log.info("%s: %s (%s)", doc_id[:12], row["status"], row.get("reason"))
-    return rows
+    return rescoped + rows
 
 
 def silver_doc_ids(lake: Store) -> list[str]:

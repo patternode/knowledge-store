@@ -145,7 +145,7 @@ def _graphs(lake: Store, version: str, spec) -> dict[str, tuple[str, str]]:
         ds.parse(data=lake.get(key).decode(), format="nquads")
         for ctx in ds.graphs():
             if len(ctx):
-                out[str(ctx.identifier)] = (f"{version}:{entry.get('snapshot')}", ctx.serialize(format="nt"))
+                out[str(ctx.identifier)] = (f"{version}:{entry.get('snapshot')}:{entry.get('scope')}", ctx.serialize(format="nt"))
     ttl = lake.get(f"{layout.ontology_version_prefix(version)}/ontology.ttl")
     t = Graph().parse(data=ttl.decode(), format="turtle")
     out[data_base(spec) + ONTOLOGY_GRAPH] = (f"{version}:{layout.sha256(ttl)}", t.serialize(format="nt"))

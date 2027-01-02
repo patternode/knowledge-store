@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from knowledge_store.ingestion.slices.ingest import ingest
+from knowledge_store.ingestion.slices.ingest import ingest, rescope_source
 from knowledge_store.ingestion.slices.refine import (
     MIN_TEXT_CHARS, load_doc, load_passages, refine_all, refine_one, silver_doc_ids,
 )
@@ -153,3 +153,14 @@ def test_refine_conforms_the_text_and_the_title_and_records_the_rules(lake):
     rules = {row["rule"]: row for row in doc["metadata"]["conform"]}
     assert rules["date"]["applied"] >= 1 and rules["number"]["applied"] >= 1
     assert "$1200.50" in load_passages(lake, ids["review.md"])[0].text
+
+
+def test_a_change_of_scope_reaches_refined_documents_without_parsing_them_again(lake):
+    _ingest(lake, {"a.txt": b"The survey covered three wetlands and one estuary in total.", "tiny.txt": b"x"})
+    refine_all(lake)
+    before = {k: lake.get(k) for k in lake.list(layout.SILVER_PASSAGES + "/")}
+    rescope_source(lake, SourceConfig("docs", "fake", scope="public"))
+    rows = refine_all(lake)
+    assert [r["status"] for r in rows] == ["rescoped"]   # the skipped file has no document to change
+    assert load_doc(lake, rows[0]["doc_id"])["scope"] == "public"
+    assert {k: lake.get(k) for k in lake.list(layout.SILVER_PASSAGES + "/")} == before
