@@ -95,10 +95,6 @@ def source_scope_key(source: str) -> str:
     return f"{SEEN}/{source}/_scope.json"
 
 
-def manifest_key(job: str, run_id: str) -> str:
-    return f"{MANIFESTS}/{job}/{run_id}.jsonl"
-
-
 def doc_key(doc_id: str) -> str:
     return f"{SILVER_DOCS}/{doc_id}.json"
 
