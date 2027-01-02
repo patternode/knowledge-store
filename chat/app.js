@@ -57,6 +57,7 @@ function main() {
     ['structured', 'Structured lookup'],
     ['read', 'Passage read'],
     ['ontology', 'Ontology read'],
+    ['first', 'First answer'],
     ['check', 'Check'],
     ['repair', 'Repair'],
     ['guardrail', 'Guardrail'],
@@ -337,6 +338,29 @@ function main() {
       status.textContent = e.status === 404 ? 'You do not have access to this document, or it no longer exists.' : e.message;
     } finally { btn.disabled = false; }
   }
+  // The first answer: a short, checked answer from one search (a step of kind "first"), read while
+  // the full one is made. The full answer takes its place, and it stays below, folded, without
+  // source numbers, since the numbers now belong to the full answer.
+  function firstAnswer(turn) {
+    const step = (turn.steps || []).find((s) => s.kind === 'first' && s.first);
+    return step ? step.first : null;
+  }
+  function showFirst(turn, box) {
+    const first = firstAnswer(turn);
+    if (!first || box.childNodes.length) return;
+    turn.sources = groundedSources(first);
+    turn.claims = first.claims || [];
+    $('#sources-open').hidden = false;
+    clear(box, h('p', { class: 'label', text: 'First answer, from one search. A fuller answer is on its way and will replace it.' }),
+      answerBody(turn, first, turn.sources));
+    announce(`First answer: ${str(first.answer)} A fuller answer is on its way.`);
+  }
+  function foldedFirst(turn, open) {
+    const first = firstAnswer(turn);
+    if (!first) return null;
+    return h('details', { class: 'first-was', open: Boolean(open) }, h('summary', { text: 'First answer, from one search' }),
+      h('p', { class: 'answer-text', text: (first.claims || []).map((c) => str(c.text)).join(' ') }));
+  }
   function renderDone(turn, r) {
     const claims = Array.isArray(r.claims) ? r.claims : [];
     const sources = groundedSources(r);
@@ -352,7 +376,9 @@ function main() {
     }
     turn.sources = sources;
     turn.claims = claims;
+    if (S.sourceTurn === turn) { S.sourceN = null; renderSources(); }   // the first answer's numbers are gone
     if (sources.length) $('#sources-open').hidden = false;
+    out.push(foldedFirst(turn, false));
     if (r.ontology_version) out.push(h('p', { class: 'meta', text: `Ontology version ${str(r.ontology_version)}` }));
     out.push(turnActions(turn));
     clear(turn.body, out);
@@ -442,7 +468,7 @@ function main() {
   function renderFailed(turn, message, canRetry) {
     const retry = canRetry ? h('button', { class: 'btn', type: 'button' }, 'Try again') : null;
     if (retry) retry.addEventListener('click', () => { if (!S.busy) runTurn(turn); });
-    clear(turn.body, h('div', { class: 'failed' }, h('p', { text: message }), retry), (turn.steps || []).length ? turnActions(turn) : null);
+    clear(turn.body, h('div', { class: 'failed' }, h('p', { text: message }), retry), foldedFirst(turn, true), (turn.steps || []).length ? turnActions(turn) : null);
     turn.body.classList.remove('pending');
   }
 
@@ -495,7 +521,9 @@ function main() {
     turn.started = Date.now(); turn.status = 'pending'; turn.steps = []; turn.done = false;
     setBusy(true);
     const progressText = h('span', { text: turn.mode === 'gaps' ? 'Exploring the graph.' : 'Reading the documents.' });
-    clear(turn.body, h('div', { class: 'progress', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), progressText));
+    const firstBox = h('div', { class: 'first-answer' });
+    turn.sources = []; turn.claims = [];
+    clear(turn.body, h('div', { class: 'progress', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), progressText), firstBox);
     turn.body.classList.add('pending');
     turn.el.scrollIntoView({ block: 'nearest' });
     const showProgress = () => {
@@ -504,6 +532,7 @@ function main() {
       const waiting = last ? str(last.title) : (turn.mode === 'gaps' ? 'Exploring the graph' : 'Reading the documents');
       const cold = !last && turn.mode !== 'gaps' ? '. The first question after a break can take a minute.' : '';
       progressText.textContent = `${waiting} (${took} s)${cold}`;
+      showFirst(turn, firstBox);
       if (S.selected === turn) renderBench();
     };
     const tick = setInterval(showProgress, 1000);
@@ -608,7 +637,7 @@ function main() {
             h('span', { class: 'step-kind', text: STEP_LABEL[type] || 'Step' }),
             h('span', { text: str(s.title) })),
           h('span', { class: 'step-time', title: 'Time from the start of the question', text: when + secs(s.ms) })),
-        s.kind === 'model' ? h('p', { class: 'step-usage', text: modelUsage(s) }) : null,
+        s.kind === 'model' || s.kind === 'first' ? h('p', { class: 'step-usage', text: modelUsage(s) }) : null,
         s.detail ? h('p', { class: 'step-detail', text: str(s.detail) }) : null,
         s.error ? h('p', { class: 'step-detail error', text: str(s.error) }) : null,
         terms.length ? h('p', { class: 'step-terms' }, terms) : null,

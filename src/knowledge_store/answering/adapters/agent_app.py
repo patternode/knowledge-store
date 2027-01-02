@@ -10,7 +10,9 @@
 
 With "stream": true the response is a stream of server-sent events: {"step": {...}} for each step as
 it happens (knowledge_store.answering.slices.workbench), then {"result": {...}} with the response above. The portal
-asks this way, so a person watches the steps while the agent works.
+asks this way, so a person watches the steps while the agent works. With ANSWER_PACE=progressive, one of
+them (kind "first") carries a short, checked answer from one search, to read until the full one arrives
+(answering/domain/first_answer.py). With ANSWER_PACE=fast that short answer is the answer.
 
 With "mode": "gaps" the agent does not answer: it explores the same tools as an analyst and reports
 what it would take to answer the question (analyse()). "about" carries what the chat agent said
@@ -50,8 +52,11 @@ import os
 import queue
 import threading
 import time
+from collections.abc import Callable
 
 from knowledge_store.answering.slices import workbench
+from knowledge_store.answering.adapters import first_answer
+from knowledge_store.answering.domain import first_answer as first_rules
 from knowledge_store.answering.domain import grounding
 from knowledge_store.access import agent_quota as quotas
 from knowledge_store.answering.domain import valves
@@ -320,12 +325,94 @@ def _metrics(tools, collection: str, answer: grounding.GroundedAnswer, seen: dic
     return out
 
 
+def _screened(guardrail: "Guard | None", question: str, kept: list, passages: dict, cells: dict | None = None,
+              metrics: dict | None = None) -> tuple[list, list[dict]]:
+    """(the claims the guardrail's grounding check passes, what it dropped). Without a guardrail all pass."""
+    if not guardrail:
+        return kept, []
+    survivors, dropped = [], []
+    for c in kept:
+        texts = [s for x in c.citations if (s := grounding.guardrail_source(x, passages, cells or {}, metrics or {}))]
+        ok, score = guardrail.grounded(question, c.text, texts)
+        if ok:
+            survivors.append(c)
+        else:
+            dropped.append({"text": c.text, "score": score})
+    return survivors, dropped
+
+
+def _ask_first(history: list[dict] | None, model) -> Callable:
+    """The first answer's model call: one structured answer, with no tools to look further."""
+    def ask(prompt: str):
+        from strands import Agent
+        from strands.hooks import BeforeModelCallEvent
+        chosen = valves.fast_model()
+        agent = Agent(model=bedrock_model(chosen) if chosen or model is None else model, tools=[],
+                      system_prompt=first_rules.system_prompt(), messages=history_messages(history),
+                      structured_output_model=GroundedAnswer, callback_handler=None)
+        calls = [0]
+
+        def cap(event) -> None:
+            calls[0] += 1
+            if calls[0] > first_answer.MAX_MODEL_CALLS:
+                event.cancel = "The first answer's model calls are spent."
+        agent.add_hook(cap, BeforeModelCallEvent)
+        return agent(prompt).structured_output, _accumulated(agent)
+    return ask
+
+
+def _fast(question: str, collection: str, history, tools, guardrail, model, ask) -> "first_answer.FastAnswer":
+    return first_answer.FastAnswer(
+        question, collection, tools, ask=ask or _ask_first(history, model),
+        read=lambda ids: _read(tools, collection, ids),
+        screen=lambda kept, passages: _screened(guardrail, question, kept, passages))
+
+
+def _fast_model_id() -> str | None:
+    return valves.fast_model() or os.environ.get("AGENT_MODEL_ID") or None
+
+
+def _fast_answer(fast: "first_answer.FastAnswer", rec: "workbench.Recorder", started: float) -> dict:
+    """The fast pace: the fast answer as the answer, in the shape the agent's has. No repair round and no
+    second look, so what fails its check is dropped, and with nothing left it says it cannot answer."""
+    args = {"collection": fast.collection, "query": fast.question, "limit": valves.FAST_PASSAGES}
+    base = {"collection": fast.collection, "pace": valves.FAST, "tool_calls": [{"tool": "search_passages", "input": args}]}
+    found = first_answer.Found()
+    try:
+        hits = fast.search()
+        rec.tool("search_passages", args, hits)
+        if hits.get("error"):
+            raise RuntimeError(f"the passage search failed: {hits['error']}")
+        if hits.get("passages"):
+            rec.model_call()
+        found = fast.make(hits)
+        rec.price_model(found.usage, _fast_model_id(), "bedrock")
+    except Exception:
+        log.exception("the fast answer failed")
+        rec.step("error", "The question stopped before an answer", FAILED)
+        return {**grounding.render([], {}, []), **base, "error": FAILED, "grounding": {}, "usage": found.usage,
+                "ms": round(1000 * (time.monotonic() - started)), "steps": rec.steps, "ontology_hits": rec.hits(),
+                "cost": _cost(rec, found.usage)}
+    out = grounding.render(found.kept, found.passages, found.gaps)
+    rec.cite([x.passage_id for c in found.kept for x in c.citations])
+    n = len(found.kept)
+    rec.step("done", f"Answered with {n} checked claim{'s' if n != 1 else ''} from one search" if n
+             else "Could not answer from one search", None if n else "; ".join(found.gaps[:4]) or None)
+    report = {"repairs": 0, "failures": found.failures, "guardrail_dropped": found.dropped,
+              "claims_proposed": found.proposed, "claims_shown": n}
+    return {**out, **base, "grounding": report, "usage": found.usage, "ms": round(1000 * (time.monotonic() - started)),
+            "steps": rec.steps, "ontology_hits": rec.hits(), "cost": _cost(rec, found.usage)}
+
+
 def answer(question: str, collection: str, history: list[dict] | None, tools, *, model=None,
-           guardrail: "Guard | None" = None, agent_factory=None, on_step=None, toolset: str = "all") -> dict:
+           guardrail: "Guard | None" = None, agent_factory=None, on_step=None, toolset: str = "all",
+           pace: str | None = None, ask_first=None) -> dict:
     """One question, answered and checked. tools: .tools (for the agent) and .call(name, args).
     on_step, if given, is called with each step as it happens (knowledge_store.answering.slices.workbench).
     toolset "passages" answers from passage search alone, without the graph, the tables or the ontology in
-    the prompt: the arm an evaluation compares the graph against."""
+    the prompt: the arm an evaluation compares the graph against. pace is where this question sits between
+    speed and accuracy (valves.PACES), by default the deployment's; ask_first stands in for the fast
+    answer's model call (_ask_first)."""
     started = time.monotonic()
     question = (question or "").strip()
     if not question or len(question) > valves.MAX_QUESTION_CHARS:
@@ -339,6 +426,28 @@ def answer(question: str, collection: str, history: list[dict] | None, tools, *,
                     "cost": _cost(rec, None)}
     if toolset not in TOOLSETS:
         return {"error": f"toolset must be one of {', '.join(TOOLSETS)}"}
+    pace = pace or valves.pace()
+    if pace not in valves.PACES:
+        return {"error": f"pace must be one of {', '.join(valves.PACES)}"}
+    first = None
+    if pace != valves.THOROUGH:
+        fast = _fast(question, collection, history, tools, guardrail, model, ask_first)
+        if pace == valves.FAST:
+            return _fast_answer(fast, rec, started)
+        if rec.emit is not None:   # progressive: only someone watching the steps can see a first answer
+            first = first_answer.FirstAnswer(fast, rec, model_id=_fast_model_id()).start()
+    try:
+        return _full_answer(question, collection, history, tools, rec, started, model=model, guardrail=guardrail,
+                            agent_factory=agent_factory, toolset=toolset, first=first)
+    finally:
+        if first:
+            first.close()
+
+
+def _full_answer(question: str, collection: str, history: list[dict] | None, tools, rec: "workbench.Recorder",
+                 started: float, *, model, guardrail: "Guard | None", agent_factory, toolset: str, first) -> dict:
+    """The agent's answer, checked: what answer() returns. first is closed before the last step, so a
+    first answer never follows the full one."""
     onto = tools.call("describe_ontology", {"collection": collection})
     rec.tool("describe_ontology", {"collection": collection}, onto)
     if "error" in onto and toolset not in NO_ONTOLOGY:
@@ -405,15 +514,13 @@ def answer(question: str, collection: str, history: list[dict] | None, tools, *,
                 "steps": rec.steps, "ontology_hits": rec.hits(), "cost": _cost(rec, spent)}
     if not result.answerable:
         kept = []
-    if guardrail and kept:
-        survivors = []
-        for c in kept:
-            texts = [s for x in c.citations if (s := grounding.guardrail_source(x, passages, cells, metrics))]
-            ok, score = guardrail.grounded(question, c.text, texts)
-            (survivors if ok else report["guardrail_dropped"]).append(c if ok else {"text": c.text, "score": score})
-        if len(survivors) < len(kept):
-            rec.step("guardrail", f"The grounding guardrail removed {len(kept) - len(survivors)} claim(s)")
-        kept = survivors
+    checked_claims = len(kept)
+    kept, dropped = _screened(guardrail, question, kept, passages, cells, metrics)
+    report["guardrail_dropped"] = dropped
+    if len(kept) < checked_claims:
+        rec.step("guardrail", f"The grounding guardrail removed {checked_claims - len(kept)} claim(s)")
+    if first:
+        first.close()
     out = grounding.render(kept, passages, list(result.gaps), cells, metrics)
     rec.cite([x.passage_id for c in kept for x in c.citations])
     report.update(claims_proposed=len(result.claims), claims_shown=len(kept))
@@ -569,8 +676,8 @@ class GatewayTools:
 
 
 def answer_locally(root, collection: str, question: str, history=None, *, private: bool = False,
-                   model_id: str | None = None, toolset: str = "all") -> dict:
+                   model_id: str | None = None, toolset: str = "all", pace: str | None = None) -> dict:
     """The agent against a lake, with the tools in-process: for evaluation and local runs. toolset
     "passages" is the passage-search arm (answer())."""
     return answer(question, collection, history, LocalTools(root, private, toolset), model=bedrock_model(model_id),
-                  guardrail=Guardrail.from_env(), toolset=toolset)
+                  guardrail=Guardrail.from_env(), toolset=toolset, pace=pace)
